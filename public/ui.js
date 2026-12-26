@@ -71,6 +71,13 @@ async function generateImage() {
   const link=node('a','','Download image');link.href=image.src;link.download='generated-image.png';box.append(link)
  } catch(error) {dialog('Image generation unavailable',error.message||'Please try again later.')}
 }
+function updateImageModelLabel(value){
+ if(path!=='/ai/image')return
+ const button=q('main [data-kind=model],main button[aria-label=Model]')
+ if(!button)return
+ const label=all('span',button).find(n=>!n.children.length&&text(n))
+ if(label)label.textContent=value
+}
 function showApiSettings() {
  dialog('API settings','Use your OpenAI API key and an image model your account can access. Usage is billed by your provider. The key stays in this browser tab and is sent to OpenAI through this site when you generate.')
  const form=node('form','api-settings')
@@ -86,7 +93,7 @@ function showApiSettings() {
  const save=node('button','','Save for this tab');save.type='submit'
  const clear=node('button','','Remove key');clear.type='button';clear.onclick=()=>{sessionStorage.removeItem('openai_key');key.value='';status.textContent='Key removed.'}
  actions.append(save,clear);form.append(keyLabel,modelLabel,status,actions);box.append(form)
- form.onsubmit=e=>{e.preventDefault();e.stopPropagation();if(!/^sk-[A-Za-z0-9_-]{12,297}$/.test(key.value.trim())||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(model.value.trim())){status.textContent='Enter an OpenAI API key and a valid model ID.';return}sessionStorage.setItem('openai_key',key.value.trim());sessionStorage.setItem('openai_model',model.value.trim());box.close()}
+ form.onsubmit=e=>{e.preventDefault();e.stopPropagation();if(!/^sk-[A-Za-z0-9_-]{12,297}$/.test(key.value.trim())||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(model.value.trim())){status.textContent='Enter an OpenAI API key and a valid model ID.';return}sessionStorage.setItem('openai_key',key.value.trim());sessionStorage.setItem('openai_model',model.value.trim());updateImageModelLabel(model.value.trim());box.close()}
 }
 for(const button of all('button')) if(text(button)==='Get started'){
  button.textContent='API key';button.setAttribute('aria-label','API key settings');button.onclick=e=>{e.preventDefault();e.stopPropagation();showApiSettings()}
@@ -423,7 +430,7 @@ document.addEventListener('click',async e=>{
  }
  if(label==='Increment'||label==='Decrement'||/generations$|batch size$/i.test(label))return step(b,/Increment|More|Increase/.test(label))
  if(['References','Add references','Add reference'].includes(label)||/Upload media|Upload image/.test(value))return references(b)
- if((b.dataset.kind==='model'||label==='Model')&&path==='/ai/image')return simpleChoices(b,['gpt-image-1','gpt-image-1.5','gpt-image-1-mini','Enter another model ID'],v=>{if(v==='Enter another model ID')return showApiSettings();sessionStorage.setItem('openai_model',v);setValue(b,v,/.+/)})
+ if((b.dataset.kind==='model'||label==='Model')&&path==='/ai/image')return simpleChoices(b,['gpt-image-1','gpt-image-1.5','gpt-image-1-mini','Enter another model ID'],v=>{if(v==='Enter another model ID')return showApiSettings();sessionStorage.setItem('openai_model',v);updateImageModelLabel(v)})
  if(label==='Model'&&path.startsWith('/ai/video'))return options(b,'vmodel')
  const kind={'Aspect ratio':'iratio',Ratio:'ratio',Quality:path==='/ai/image'?'ires':'res'}[label]
  if(kind)return options(b,kind)
@@ -467,3 +474,4 @@ function applyModelQuery(){
  }
 }
 applyModelQuery()
+updateImageModelLabel(sessionStorage.getItem('openai_model')||'gpt-image-1')
