@@ -1,0 +1,17 @@
+{
+  "name": "higgsfield-interface-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "build": "node build.mjs",
+    "check:cloudflare": "npm run build && cf deploy dist --dry-run",
+    "test": "node test.mjs"
+  },
+  "devDependencies": {
+    "cf": "1.4.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

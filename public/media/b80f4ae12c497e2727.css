@@ -1,0 +1,1 @@
+@layer properties;@layer theme,base,components,utilities;:root{--sidebar-kit-background:#131416;--sidebar-kit-background--rgb:19, 20, 22;--sidebar-kit-chip-stroke:#c5c5c53d;--sidebar-kit-chip-fill:linear-gradient(135deg, #222221 4%, #3b3c3a 93%);--sidebar-kit-icon-stroke:2.25;--sidebar-kit-chip-sheen:inset 0 2px 4px 0 #ffffff3d}

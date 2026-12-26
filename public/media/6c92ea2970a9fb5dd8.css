@@ -1,0 +1,1 @@
+@media (prefers-reduced-motion:no-preference){.promo-float:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#){animation:promo-float var(--promo-float-duration,5s) ease-in-out infinite}@keyframes promo-float{0%,to{translate:0}50%{translate:0 calc(-1 * var(--promo-float-amplitude,4px))}}}

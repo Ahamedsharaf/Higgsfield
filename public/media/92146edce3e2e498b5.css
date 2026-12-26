@@ -1,0 +1,1 @@
+@keyframes upscale-overlay-pulse{0%{background-color:#1b1b1bb3}50%{background-color:#1b1b1b80}to{background-color:#1b1b1bb3}}.upscale-overlay-pulse:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#){animation:2s ease-in-out infinite upscale-overlay-pulse}

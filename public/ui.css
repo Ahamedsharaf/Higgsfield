@@ -1,0 +1,40 @@
+@media(max-width:767px){html{--bottom-nav-inset:56px!important}#header-promotion{display:none!important}.hfsearch-modal{padding:12px!important}.hfsearch-modal>div{max-width:100%}}
+html[data-new-mobile-viewport]{--new-mobile-viewport-height:100dvh!important}
+#new-mobile-sidebar[data-visible]{transform:none!important;translate:none!important;pointer-events:auto!important;background:#111!important}
+#new-mobile-sidebar[data-visible]+button{opacity:1!important;pointer-events:auto!important}
+[data-mod=news] video{position:relative;z-index:2}
+.hfcore-layer[data-hfcore-state=hidden],.rep-hidden,[aria-label="New launches"] .rep-hidden{display:none!important}
+.hfcore-morph{height:auto!important}
+[data-core-trigger]:hover,[data-core-trigger][aria-expanded=true]{color:#fff!important;background:rgba(255,255,255,.10)}
+[data-core-zone]:has(.hfcore-popover[data-hfcore-state=open]){z-index:31!important}
+.hfcore-layer[data-hfcore-state=shown]{position:relative!important;opacity:1!important;transform:none!important}
+.hfcore-popover{transition:transform .23s ease}
+.hfcore-panel-fit{max-height:calc(100dvh - 106px)}
+.hfcore-tilt:hover img{transform:scale(1.04)}
+#header nav{overflow-x:auto;scrollbar-width:none}
+.hfcore-nav-row>a,.hfcore-nav-row>button{flex-shrink:0}
+.preview-box{position:fixed!important;inset:0!important;margin:auto!important;max-width:min(92vw,480px);padding:32px!important;height:fit-content!important;width:100%;color:white!important;background:#1c1c20;border:1px solid #ffffff12;border-radius:24px!important;text-align:center;box-shadow:0 15px 80px #0009}
+.preview-box::backdrop{background:rgba(0,0,0,.78);backdrop-filter:blur(6px)}
+.preview-box h2{font-size:23px!important;letter-spacing:-.6px!important;font-weight:600!important;margin:12px 0!important}
+.preview-box p{color:#aaaab2!important;line-height:1.5;font-size:14px!important;margin:15px 0 22px!important}
+.preview-box a{display:block;border-radius:12px!important;font-weight:600;font-size:14px;padding:13px 10px!important;color:#151515!important;background:#d4ff00}
+.preview-close{position:absolute!important;right:14px!important;top:14px!important;width:32px;height:32px;background:#333339;color:#fff;border-radius:50%;display:grid;place-items:center;cursor:pointer;z-index:1;font-size:20px!important}
+.preview-media{max-width:min(95vw,880px);padding:12px!important}
+.preview-media :is(video,img){object-fit:contain;max-height:68vh;width:100%;border-radius:16px}
+.search-results{padding:12px 18px!important;max-height:52vh;overflow:auto}
+.search-results>a,.local-choices button{padding:12px!important;display:block;width:100%;border-radius:10px;text-align:left;cursor:pointer;color:#eee;font-weight:500;font-size:14px!important}
+.search-results>a:hover,.local-choices button:hover,[role^=menuitem]:hover{background:#ffffff12}
+.local-choices,.choice-wrap{position:fixed;z-index:100003;max-height:80vh;max-width:95vw;overflow:auto;color:#eee}
+.local-choices{width:240px;background:#1e1e20;border-radius:15px;padding:6px;box-shadow:0 8px 48px #0009;border:1px solid #ffffff12}
+.choice-wrap [role=menu]{max-height:72vh!important;overflow-y:auto;opacity:1!important;transform:none!important;visibility:visible!important;pointer-events:auto!important}
+.choice-wrap [role^=menuitem]{cursor:pointer}
+.choice-wrap [role=dialog]{max-height:78vh;max-width:92vw;overflow:auto}
+[aria-label=Like][aria-pressed=true]{color:#ff397d!important}
+.preview-file{display:flex;align-items:center;gap:8px;background:#262628;border-radius:10px;color:#eee;font-size:12px;padding:6px;max-width:260px;overflow:hidden;position:relative;z-index:4}
+.preview-file img{height:40px;width:40px;border-radius:6px;object-fit:cover}
+.preview-file button{margin-left:auto}
+figure:has(video[poster]) .preload-gradient{display:none!important}
+video[poster]:not([src]),[data-route^="/supercomputer"] img.opacity-0[src],img.preload-transition:has(+video:not([src])){opacity:1!important}
+.hfsearch-modal{position:fixed!important;inset:0!important;z-index:100005!important;color:white}
+.hfsearch-scrim{position:absolute;inset:0;background:#000c}
+.hfsearch-box{position:relative;max-width:786px;margin:auto!important}

@@ -1,0 +1,1 @@
+@layer properties;@layer theme,base,components,utilities;.fullscreen-reader-footer{padding-bottom:max(var(--hf-space-300), env(safe-area-inset-bottom))}

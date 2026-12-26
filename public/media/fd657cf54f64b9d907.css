@@ -1,0 +1,1 @@
+.feed-last-viewed-in:not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#):not(#\#){animation:feed-last-viewed-in var(--hf-duration-slow) var(--hf-ease-in-out) backwards}@keyframes feed-last-viewed-in{0%{opacity:0}}

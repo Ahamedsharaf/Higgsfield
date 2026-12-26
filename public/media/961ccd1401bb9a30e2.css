@@ -1,0 +1,1 @@
+@layer properties;@layer theme,base,components,utilities;:root{--home-page-blog-posts-type-stage-title:600 24px/28px var(--home-page-font-ui);--home-page-blog-posts-tracking-stage-title:-.4px}@layer components{.home-lineup-row-title{font:var(--home-page-type-lineup-row-title)}@container home (width<1300px){.home-lineup-row-title-long{font:var(--home-page-type-card-title)}}}

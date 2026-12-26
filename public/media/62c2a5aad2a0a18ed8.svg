@@ -1,0 +1,26 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="10.8481" height="22.9242" viewBox="0 0 10.8481 22.9242" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Union">
+<path d="M0 22.073C0.565769 21.5011 1.69743 18.0705 7.92059 19.7859C7.54342 21.5012 5.43126 24.3602 0 22.073Z" fill="url(#paint0_linear_0_709)"/>
+<path d="M10.7914 12.5994C11.1058 14.3276 10.2637 17.7928 4.38019 17.8271C4.68058 17.0776 4.52614 12.9243 10.7914 12.5994Z" fill="url(#paint1_linear_0_709)"/>
+<path d="M10.0002 6.00266C10.7599 7.5832 10.8642 11.1503 5.20341 12.7714C5.29483 11.9681 4.04842 8.00692 10.0002 6.00266Z" fill="url(#paint2_linear_0_709)"/>
+<path d="M4.48185 0C5.94321 0.951947 7.86519 3.94465 3.86085 8.30098C3.52597 7.56636 0.426037 4.83615 4.48185 0Z" fill="url(#paint3_linear_0_709)"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_709" x1="5.42403" y1="0" x2="5.42403" y2="22.9242" gradientUnits="userSpaceOnUse">
+<stop stop-color="white" stop-opacity="0.5"/>
+<stop offset="1" stop-color="#FFDB94" stop-opacity="0.95"/>
+</linearGradient>
+<linearGradient id="paint1_linear_0_709" x1="5.42403" y1="0" x2="5.42403" y2="22.9242" gradientUnits="userSpaceOnUse">
+<stop stop-color="white" stop-opacity="0.5"/>
+<stop offset="1" stop-color="#FFDB94" stop-opacity="0.95"/>
+</linearGradient>
+<linearGradient id="paint2_linear_0_709" x1="5.42403" y1="0" x2="5.42403" y2="22.9242" gradientUnits="userSpaceOnUse">
+<stop stop-color="white" stop-opacity="0.5"/>
+<stop offset="1" stop-color="#FFDB94" stop-opacity="0.95"/>
+</linearGradient>
+<linearGradient id="paint3_linear_0_709" x1="5.42403" y1="0" x2="5.42403" y2="22.9242" gradientUnits="userSpaceOnUse">
+<stop stop-color="white" stop-opacity="0.5"/>
+<stop offset="1" stop-color="#FFDB94" stop-opacity="0.95"/>
+</linearGradient>
+</defs>
+</svg>
