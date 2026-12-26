@@ -25,6 +25,14 @@ For the Cloudflare static asset dry run, install the pinned development tools wi
 
 ## Boundaries
 
-This is an independent, static interface recreation. It has no account database, authentication, billing, AI inference, publishing, live feed or persistent project storage. Selected actions offer a link to the official service. Some settings change their display locally. Some links open external websites. Local reference file previews stay in the browser.
+This is an independent, static interface recreation. It has no account database, authentication, billing, video generation, publishing, live feed or persistent project storage. Image generation requires your own OpenAI API key and a deployed Pages Function. Some settings change their display locally. Some links open external websites. Local reference file previews stay in the browser.
 
 Availability varies across secondary pages, languages, devices and controls. Media may appear as a poster or be missing if the public source was unavailable. No rights to third-party branding, imagery, text, fonts or videos are granted with this preview. Obtain the necessary rights before publishing or distributing it.
+
+## API key and image generation
+
+Open **API key** in the header and enter an OpenAI API key plus an accessible image model ID. The key remains in the current browser tab's session storage. When you generate an image, the browser sends the key and prompt to this site's same-origin Pages Function, which forwards them to OpenAI over HTTPS. The provider may charge for requests. The key is removed when the browser tab closes and can be removed earlier in API settings. Avoid using the feature on shared or untrusted devices.
+
+The image endpoint accepts text prompts. Model availability depends on the OpenAI account. Other providers, video, audio and editing require separate integrations. Model and feature names shown elsewhere on the interface are snapshots and do not imply provider availability. Image generation has been tested using a mocked provider response, not a paid live request.
+
+Pages Functions require Git-connected Cloudflare Pages builds. Static preview using `npm run dev` cannot run the API endpoint.

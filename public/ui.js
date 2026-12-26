@@ -1,6 +1,7 @@
 const q=(s,p=document)=>p.querySelector(s),all=(s,p=document)=>[...p.querySelectorAll(s)]
 const root=document.documentElement,route=root.dataset.route,path=route.split('?')[0]
 const routesReady=fetch('/routes.json').then(r=>r.json())
+if(path==='/pricing')location.replace('/')
 const text=e=>e?.textContent.trim()||''
 const node=(tag,cls='',label='')=>Object.assign(document.createElement(tag),{className:cls,textContent:label})
 async function fragment(name){
@@ -18,7 +19,7 @@ const watch=parent=>all('video[src]',parent).forEach(v=>playback.observe(v))
 watch(document)
 if(innerWidth<768)root.setAttribute('data-header-promotion','collapsed')
 function hidePromo(){
- q('#header-promotion')?.remove()
+ q('#header-promotion')?.remove();root.removeAttribute('data-header-promotion')
  root.removeAttribute('data-header-promotion')
  sessionStorage.setItem('noPromo','1')
 }
@@ -53,8 +54,55 @@ function dialog(title,desc,link,action,media){
 }
 box.onclose=()=>box.replaceChildren()
 box.onclick=e=>{if(e.target===box&&document.elementFromPoint(e.clientX,e.clientY)===box)box.close()}
+async function generateImage() {
+ const editor=q('main [contenteditable=true],main textarea')
+ const prompt=(editor?.value||editor?.innerText||'').trim()
+ const key=sessionStorage.getItem('openai_key')||''
+ const model=sessionStorage.getItem('openai_model')||'gpt-image-1'
+ if(!key){showApiSettings();return}
+ if(!prompt){dialog('Describe your image','Enter a prompt to start.');return}
+ dialog('Generating image','Using '+model+'. This may take a moment.')
+ try {
+  const response=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify({prompt,model})})
+  const result=await response.json()
+  if(!response.ok)throw new Error(result.error||'Unable to generate image.')
+  const image=node('img');image.src='data:image/png;base64,'+result.image;image.alt='Generated image'
+  dialog('Your generated image',result.model,null,null,image)
+  const link=node('a','','Download image');link.href=image.src;link.download='generated-image.png';box.append(link)
+ } catch(error) {dialog('Image generation unavailable',error.message||'Please try again later.')}
+}
+function showApiSettings() {
+ dialog('API settings','Use your OpenAI API key and an image model your account can access. Usage is billed by your provider. The key stays in this browser tab and is sent to OpenAI through this site when you generate.')
+ const form=node('form','api-settings')
+ form.method='dialog'
+ const keyLabel=node('label','','OpenAI API key')
+ const key=node('input');key.type='password';key.autocomplete='off';key.placeholder='sk-…';key.value=sessionStorage.getItem('openai_key')||''
+ keyLabel.append(key)
+ const modelLabel=node('label','','Image model ID')
+ const model=node('input');model.placeholder='gpt-image-1';model.value=sessionStorage.getItem('openai_model')||'gpt-image-1'
+ modelLabel.append(model)
+ const status=node('p','api-status')
+ const actions=node('div','api-actions')
+ const save=node('button','','Save for this tab');save.type='submit'
+ const clear=node('button','','Remove key');clear.type='button';clear.onclick=()=>{sessionStorage.removeItem('openai_key');key.value='';status.textContent='Key removed.'}
+ actions.append(save,clear);form.append(keyLabel,modelLabel,status,actions);box.append(form)
+ form.onsubmit=e=>{e.preventDefault();e.stopPropagation();if(!/^sk-[A-Za-z0-9_-]{12,297}$/.test(key.value.trim())||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(model.value.trim())){status.textContent='Enter an OpenAI API key and a valid model ID.';return}sessionStorage.setItem('openai_key',key.value.trim());sessionStorage.setItem('openai_model',model.value.trim());box.close()}
+}
+for(const button of all('button')) if(text(button)==='Get started'){
+ button.textContent='API key';button.setAttribute('aria-label','API key settings');button.onclick=e=>{e.preventDefault();e.stopPropagation();showApiSettings()}
+}
+function removeAccountAndBilling() {
+ q('#header-promotion')?.remove()
+ for(const element of all('a[href],button')) {
+  const label=text(element).replace(/\s+/g,' ').trim()
+  const url=element.getAttribute('href')||''
+  if(/^\/(?:auth|pricing)(?:[/?#]|$)/.test(url)||/^(?:get started|log ?in|sign (?:in|up)|pricing|subscribe|get (?:basic|plus|ultra|christmas)|get up to 70% off)$/i.test(label))element.remove()
+ }
+ for(const e of all('h3')) if(/christmas sale/i.test(text(e))) e.parentElement?.parentElement?.parentElement?.parentElement?.remove()
+}
+removeAccountAndBilling()
 function official(url=route,title='Continue on Higgsfield'){
- dialog(title,'This is a local interface preview. Account access, generation and purchases are available on the official site.','https://higgsfield.ai'+url,'Open higgsfield.ai ↗')
+ dialog(title,'This feature is not connected yet.')
 }
 async function go(url){
  const routes=await routesReady
@@ -91,7 +139,7 @@ async function initMenu(){
  if(!q('[data-core-content=image]',popover)){
   const panels=await fragment('menus')
   if(!panels)return
-  popover.replaceChildren(panels);addLinks(popover);watch(popover)
+  popover.replaceChildren(panels);removeAccountAndBilling();addLinks(popover);watch(popover)
  }
  function openMenu(trigger){
   clearTimeout(closeTimer)
@@ -359,7 +407,8 @@ document.addEventListener('click',async e=>{
  if(label==='Pop the gifts'){b.animate([{transform:'translateY(0)'},{transform:'translateY(-20px) rotate(-5deg)'},{transform:'translateY(0)'}],{duration:480});return}
  if(b.closest('#header-promotion')||/Get up to|Get your discount|Get a discount/.test(value))return go('/pricing')
  if(b.closest('#header')&&value==='More')return showSearch()
- if(/^(Get started|Log in|Login|Sign in|Sign up|Subscribe|Get Basic|Get Plus|Get Ultra|Get Christmas|Generate|Start creating)/i.test(value)||label==='Generate'||label==='Send message')return official(route,value==='Get started'?'Get started with Higgsfield':'Continue on Higgsfield')
+ if((/^Generate/i.test(value)||label==='Generate'||label==='Send message')&&path==='/ai/image')return generateImage()
+ if(/^(Generate|Start creating)/i.test(value)||label==='Generate'||label==='Send message')return dialog('Generation unavailable','This feature is not connected yet.')
  if(label==='Close'){(b.closest('[role=dialog]')||b.parentElement).remove();return}
  if(label==='Like'){
   const on=b.getAttribute('aria-pressed')!=='true'
@@ -374,7 +423,7 @@ document.addEventListener('click',async e=>{
  }
  if(label==='Increment'||label==='Decrement'||/generations$|batch size$/i.test(label))return step(b,/Increment|More|Increase/.test(label))
  if(['References','Add references','Add reference'].includes(label)||/Upload media|Upload image/.test(value))return references(b)
- if(b.dataset.kind==='model'||label==='Model'&&path==='/ai/image')return options(b,'imodel')
+ if((b.dataset.kind==='model'||label==='Model')&&path==='/ai/image')return simpleChoices(b,['gpt-image-1','gpt-image-1.5','gpt-image-1-mini','Enter another model ID'],v=>{if(v==='Enter another model ID')return showApiSettings();sessionStorage.setItem('openai_model',v);setValue(b,v,/.+/)})
  if(label==='Model'&&path.startsWith('/ai/video'))return options(b,'vmodel')
  const kind={'Aspect ratio':'iratio',Ratio:'ratio',Quality:path==='/ai/image'?'ires':'res'}[label]
  if(kind)return options(b,kind)

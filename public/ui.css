@@ -38,3 +38,5 @@ video[poster]:not([src]),[data-route^="/supercomputer"] img.opacity-0[src],img.p
 .hfsearch-modal{position:fixed!important;inset:0!important;z-index:100005!important;color:white}
 .hfsearch-scrim{position:absolute;inset:0;background:#000c}
 .hfsearch-box{position:relative;max-width:786px;margin:auto!important}
+.api-settings{display:grid;gap:14px;margin-top:18px}.api-settings label{display:grid;gap:6px;font-size:13px;color:#ddd}.api-settings input{width:100%;border:1px solid #444;background:#111;color:#fff;border-radius:8px;padding:10px}.api-settings .api-actions{display:flex;gap:8px}.api-settings button{border:1px solid #555;border-radius:8px;padding:10px 14px;background:#d6ff00;color:#111;cursor:pointer}.api-settings button[type=button]{background:#222;color:#fff}.api-status{color:#ff9a9a}
+@supports (content-visibility:auto){html[data-route="/"] section[data-mod]:not([data-mod="news"]):not([data-mod="promo"]){content-visibility:auto;contain-intrinsic-size:auto 600px}}
