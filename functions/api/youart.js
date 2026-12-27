@@ -1,4 +1,5 @@
 // The provider origin is fixed. Never forward authorization to a supplied URL.
+const MAX_BYTES = 1024 * 1024
 const base = 'https://platform.youart.ai/v1/generations'
 const idPattern = /^[a-z0-9][a-z0-9_-]{1,127}$/i
 const errors = {
@@ -29,34 +30,39 @@ export async function onRequestPost({request}) {
   const auth=request.headers.get('Authorization')||''
   if(!/^Bearer ya_[a-zA-Z0-9_.-]{12,400}$/.test(auth))return reply({error:'Enter a valid YouArt API key.'},401)
   const length=Number(request.headers.get('Content-Length'))
-  if(length>64000)return reply({error:'Request too large.'},413)
+  if(length>MAX_BYTES)return reply({error:'Request too large.'},413)
   const chunks=[]
   let bytes=0,data
   try{
     for await (const part of request.body) {
       bytes+=part.byteLength
-      if(bytes>64000)return reply({error:'Request too large.'},413)
+      if(bytes>MAX_BYTES)return reply({error:'Request too large.'},413)
       chunks.push(part)
     }
     data=JSON.parse(await new Blob(chunks).text())
     if(!data||typeof data!=='object')throw Error()
   }catch{return reply({error:'Invalid request.'},400)}
-  if(bytes>12000&&!data.inputs)return reply({error:"Request too large."},413)
   let url=base
   const options={headers:{Authorization:auth},redirect:'error',signal:AbortSignal.timeout(30000)}
   if(data.action==='status'&&typeof data.id==='string'&&idPattern.test(data.id)) url+='/'+data.id
   else if(data.action==='submit'){
     if(typeof data.model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/.test(data.model)||
-       typeof data.prompt!=='string'||!data.prompt.trim()||data.prompt.length>2000||
+       typeof data.prompt!=='string'||!data.prompt.trim()||data.prompt.length>100000||
        typeof data.idempotencyKey!=='string'||!/^[0-9a-f-]{36}$/i.test(data.idempotencyKey))
-      return reply({error:'Enter a valid model and a prompt of up to 2,000 characters.'},400)
+      return reply({error:'Enter a valid model and a prompt of up to 100,000 characters.'},400)
     const params={prompt:data.prompt.trim()}
     const ratio=data.ratio||'1:1'
     const sizes={'1:1':'square_hd','4:3':'landscape_4_3','3:4':'portrait_4_3','16:9':'landscape_16_9','9:16':'portrait_16_9'}
-    if(!/^\d{1,3}:\d{1,3}$/.test(ratio))return reply({error:'Invalid aspect ratio.'},400)
+    if(!/^(?:auto|\d{1,3}:\d{1,3})$/.test(ratio))return reply({error:'Invalid aspect ratio.'},400)
     const family=data.model.toLowerCase().replace(/[^a-z0-9]/g,'')
     const resolution=['1K','2K','4K','8K','480p','720p','1080p'].includes(data.resolution)?data.resolution:null
-    if(family.includes('gptimage')){
+    if(data.schemaVideo===true){
+      // Only scalar settings; the provider validates its own schema and price.
+      for(const [key,val] of Object.entries(data.fields||{})){
+        if(!/^[a-z][a-z0-9_]{0,63}$/.test(key)||['prompt','__proto__','constructor','prototype'].includes(key))continue
+        if(typeof val==='boolean'||typeof val==='number'&&Number.isFinite(val)||typeof val==='string'&&val.length<=256)params[key]=val
+      }
+    }else if(family.includes('gptimage')){
       if(!Object.hasOwn(sizes,ratio))return reply({error:'Choose a supported GPT Image aspect ratio.'},400)
       Object.assign(params,{image_size:sizes[ratio],output_format:['png','jpeg','webp'].includes(data.format)?data.format:'png',quality:['low','medium','high'].includes(data.quality)?data.quality:'medium',num_images:1})
     }else if(family.includes('nanobanana')){
@@ -73,7 +79,7 @@ export async function onRequestPost({request}) {
     }
     // Only permit known scalar parameters from the selected model's schema.
     const allowed=['aspect_ratio','duration','resolution','sound','generate_audio','quality','output_format','thinking_level']
-    for(const key of allowed){
+    for(const key of data.schemaVideo===true?[]:allowed){
       const val=data.fields?.[key]
       if(typeof val==='boolean'||typeof val==='string'&&/^[a-zA-Z0-9_.:-]{1,32}$/.test(val))params[key]=val
     }
@@ -83,7 +89,7 @@ export async function onRequestPost({request}) {
       for(const [field,urls] of Object.entries(data.inputs)){
         if(!/^(?:images?|videos?|audios?|first_frame|end_frame|keyframe)$/.test(field)||!Array.isArray(urls))return reply({error:'Invalid reference field.'},400)
         for(const url of urls){
-          if(++count>14||typeof url!=='string'||url.length>4096||!/^https:\/\//.test(url))return reply({error:'Invalid reference URL.'},400)
+          if(++count>60||typeof url!=='string'||url.length>4096||!/^https:\/\//.test(url))return reply({error:'Invalid reference URL.'},400)
         }
         inputs[field]=urls
       }
@@ -95,10 +101,15 @@ export async function onRequestPost({request}) {
   }else return reply({error:'Invalid job or request.'},400)
   try{
     const res=await fetch(url,options)
-    if(!res.ok)return reply({error:errors[res.status]||'YouArt could not process the request.'},errors[res.status]?res.status:502)
+    if(!res.ok){
+      let err;try{err=await res.json()}catch{}
+      const msg=err?.error?.message||err?.message||err?.detail
+      const safe=typeof msg==='string'&&res.status===400?msg.replace(/https?:\/\/\S+|ya_[a-zA-Z0-9_.-]+/g,'[redacted]').slice(0,500):null
+      return reply({error:safe||errors[res.status]||'YouArt could not process the request.'},errors[res.status]?res.status:502)
+    }
     const job=await res.json()
     const id=job.id||data.id
     if(!id||!idPattern.test(id))throw Error()
-    return reply({id,status:job.status||'queued',url:mediaUrl(job.outputs)})
+    return reply({id,status:job.status||'queued',url:mediaUrl(job.outputs),estimated_cost_usd:typeof job.estimated_cost_usd==='number'?job.estimated_cost_usd:null,usd_cost:typeof job.usd_cost==='number'?job.usd_cost:null,error:typeof job.error?.message==='string'?job.error.message.replace(/https?:\/\/\S+|ya_[a-zA-Z0-9_.-]+/g,'[redacted]').slice(0,300):undefined})
   }catch{return reply({error:'YouArt did not return a usable response. Check your job before retrying.'},502)}
 }

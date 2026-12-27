@@ -158,3 +158,5 @@ html:is(:root,#app#app#app#app){
 }
 @keyframes jobspin{to{transform:rotate(360deg)}}
 #image-form [data-slot=composer-controls]{height:auto!important;min-height:32px;align-items:flex-start!important}
+
+.video-extras{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;color:#d5d5d5;font-size:11px;border-top:1px solid #ffffff15}.studio-template{border:1px solid #ffffff29;color:inherit;padding:5px 9px;border-radius:7px;background:#ffffff0c;cursor:pointer}.video-price{margin-left:auto;font-weight:600;color:#e5ff85}.video-price-note{opacity:.65}

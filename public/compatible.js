@@ -28,7 +28,7 @@ export async function catalog(base,key,model){
  return rows.map(m=>{
   if(typeof m==='string')return {id:m}
   const id=[m.model_id,m.model_key,m.id,m.model,m.slug,m.key,m.name].find(v=>typeof v==='string'&&v)
-  return {id,name:m.display_name||m.label||m.name||m.title,
+  return {id,pricing:m.pricing||m.prices||m.price_options,name:m.display_name||m.label||m.title||m.name,
    type:[m.kind,m.type,m.output_kind,m.output_media_type,m.media_kind,m.category,m.modality,m.media_type,m.output_type,m.model_type,m.output_modality,m.output_modalities,m.architecture?.output_modalities,m.capabilities?.output_modalities,m.task].flat().filter(v=>typeof v==='string').join(' ')}
  }).filter(m=>typeof m.id==='string'&&m.id.length<=180)
 }
@@ -38,7 +38,7 @@ export async function compatible(base,key,input){
  if(!['speech','image','video','status','content'].includes(action))throw Error('Unsupported operation.')
  if(['status','content'].includes(action)){
   if(!/^[a-z0-9_-]{1,150}$/i.test(id))throw Error('Invalid video ID.')
- }else if(!model||model.length>180||typeof prompt!=='string'||!prompt.trim()||prompt.length>4000)throw Error('Check the prompt and model.')
+ }else if(!model||model.length>180||typeof prompt!=='string'||!prompt.trim()||prompt.length>(action==='video'?100000:4000))throw Error('Check the prompt and model.')
  const headers={Authorization:'Bearer '+key}
  const init={headers,credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(180000)}
  let path='/videos/'+id

@@ -5,7 +5,7 @@ export async function onRequestPost({request}){
  const auth=request.headers.get('Authorization')||''
  const key=auth.slice(7)
  if(!/^Bearer (?:ya_|sk-)[a-zA-Z0-9_.-]{12,400}$/.test(auth))return reply({error:'Check the key format.'},401)
- if(Number(request.headers.get('Content-Length'))>32000)return reply({error:'Request too large.'},413)
+ if(Number(request.headers.get('Content-Length'))>1024*1024)return reply({error:'Request too large.'},413)
  let input
  try{input=await request.json()}catch{return reply({error:'Invalid request.'},400)}
  try{
