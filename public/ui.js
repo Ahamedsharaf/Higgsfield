@@ -399,7 +399,7 @@ const settings=audioPage?{Voice:'alloy',Speed:'1'}:videoPage
  :{'Aspect ratio':'3:4',Quality:'1K',Thinking:'Medium',Background:'Auto',Format:'PNG'}
 const changedSettings=new Set()
 const modelDetails=new Map()
-const videoValues=new Map();let videoConfigBox,videoControlsKey='',videoReferenceInfo,videoUploadButton
+const videoValues=new Map();let videoConfigBox,videoControlsKey='',videoReferenceInfo,videoUploadButton,nativeVideoButtons=null,nativeVideoOriginals=new Map(),nativeVideoActive=false
 const uploadedFiles=new WeakMap()
 const modelId=()=>modelFor(providerFor(medium),medium)
 const modelClass=id=>id.toLowerCase().replace(/[^a-z0-9]/g,'')
@@ -484,7 +484,7 @@ function syncSettings(){
  }
 }
 function showParameters(){
- if(videoPage&&providerFor(medium)==='youart'&&videoConfigBox){videoConfigBox.querySelector('details')?.setAttribute('open','');videoConfigBox.scrollIntoView({block:'nearest'});return}
+ if(videoPage&&providerFor(medium)==='youart'&&videoConfigBox){const more=q('button[data-native-more]',videoConfigBox);if(more){more.click();return}videoConfigBox.querySelector('details')?.setAttribute('open','');videoConfigBox.scrollIntoView({block:'nearest'});return}
  dialog('Generation settings')
  const form=node('form','api-settings')
  for(const [label,value] of Object.entries(settings)){
@@ -1479,19 +1479,130 @@ function priceText(){
  if(quote.variable)return money(quote.rate)+' / '+quote.unit+' · final varies'
  return money(quote.total)+' estimated'+(quote.minimums?' · minimums may apply':'')
 }
+
+function valueForField(id,name,detail){
+ const vals=videoValues.get(id)||{};videoValues.set(id,vals)
+ const spec=detail.specs[name],opts=detail.options[name]||[]
+ let v=Object.hasOwn(vals,name)?vals[name]:spec?.default
+ if(opts.length&&!opts.includes(String(v)))v=opts.includes(String(spec?.default))?spec.default:opts[0]
+ return v
+}
+function displayField(name,v){
+ if(v==null||v==='')return 'Set'
+ if(name==='duration')return String(v)==='-1'?'Auto':v+'s'
+ if(typeof v==='boolean'||['true','false'].includes(String(v)))return String(v)==='true'?'On':'Off'
+ if(String(v).toLowerCase()==='auto')return 'Auto'
+ return String(v)
+}
+function typedField(name,detail,v){
+ const spec=detail.specs[name]
+ if(['bool','boolean'].includes(spec.type))return String(v)==='true'
+ if(['int','integer','number','float'].includes(spec.type))return v===''?undefined:Number(v)
+ return v
+}
+function changeNativeField(id,name,detail,v){
+ const vals=videoValues.get(id)||{};videoValues.set(id,vals)
+ vals[name]=typedField(name,detail,v)
+ refreshPrice()
+}
+function modelFieldMenu(button,id,name,detail){
+ const spec=detail.specs[name],opts=detail.options[name]||[],current=valueForField(id,name,detail)
+ const options=opts.length?opts:['bool','boolean'].includes(spec.type)?['true','false']:[]
+ if(!options.length){
+  dialog(spec.label||name.replaceAll('_',' '));const form=node('form','api-settings'),field=node('label'),input=node(['integer','int','number','float'].includes(spec.type)?'input':'textarea')
+  input.value=current??''
+  if(input.tagName==='INPUT'){input.type='number';if(spec.min!=null)input.min=spec.min;if(spec.max!=null)input.max=spec.max;input.step=spec.step??(['integer','int'].includes(spec.type)?1:'any')}
+  else {input.rows=3;input.maxLength=spec.max_length||20000}
+  field.append(node('span','',spec.label||name.replaceAll('_',' ')),input);form.append(field)
+  const save=node('button','','Apply');save.type='submit';form.append(save);box.append(form)
+  form.onsubmit=e=>{e.preventDefault();e.stopPropagation();if(!input.reportValidity())return;changeNativeField(id,name,detail,input.value);box.close();renderVideoConfig(true);refreshPrice()}
+  return
+ }
+ closeChoices()
+ const menu=node('div','local-choices native-setting-menu');menu.setAttribute('role','menu');menu.ariaLabel=button.ariaLabel
+ button.setAttribute('aria-expanded','true');menu.cleanup=()=>button.setAttribute('aria-expanded','false')
+ for(const v of options){
+  const row=node('button','native-setting-option');row.type='button';row.setAttribute('role','menuitemradio');row.setAttribute('aria-checked',String(String(current)===String(v)))
+  row.append(node('span','',displayField(name,v)),node('span','native-option-check',String(current)===String(v)?'✓':''))
+  row.onclick=e=>{e.stopPropagation();closeChoices();changeNativeField(id,name,detail,v);renderVideoConfig(true);refreshPrice()}
+  menu.append(row)
+ }
+ positionPanel(button,menu)
+}
+function writeNativeTile(button,label,value){
+ const looks=q('[data-studio-kit-tile-value]',button);if(looks)looks.textContent=value
+ const row=q('[data-studio-kit-tile-row-look]',button)||button.firstElementChild
+ const spans=row?[...row.children].filter(x=>x.tagName==='SPAN'):[]
+ if(spans[0])spans[0].textContent=label
+ if(spans[1])spans[1].textContent=value
+ const tip=q('[data-studio-kit-tile-tip]',button);if(tip)tip.textContent=label
+ button.ariaLabel=label;button.title=label+': '+value
+}
+function restoreNativeVideo(){
+ for(const [b,o] of nativeVideoOriginals){b.innerHTML=o.html;b.onclick=o.click;b.ariaLabel=o.label;b.title=o.title;b.removeAttribute('aria-disabled');b.classList.remove('schema-hidden','native-audio-off');b.disabled=o.disabled;if(o.pressed==null)b.removeAttribute('aria-pressed');else b.setAttribute('aria-pressed',o.pressed)}
+}
+function openExtraFields(id,detail,fields){
+ dialog('More settings')
+ const panel=node('div','api-settings')
+ for(const name of fields){
+  const spec=detail.specs[name],opts=detail.options[name]||[],wrap=node('label'),label=spec.label||name.replaceAll('_',' ')
+  let input
+  if(opts.length||['bool','boolean'].includes(spec.type)){input=node('select');for(const v of opts.length?opts:['true','false'])input.add(choose(v,displayField(name,v)))}
+  else if(['integer','int','number','float'].includes(spec.type)){input=node('input');input.type='number';if(spec.min!=null)input.min=spec.min;if(spec.max!=null)input.max=spec.max;input.step=spec.step??(['integer','int'].includes(spec.type)?1:'any')}
+  else{input=node('textarea');input.rows=2;input.maxLength=spec.max_length||20000}
+  input.ariaLabel=label;input.value=valueForField(id,name,detail)??''
+  input.onchange=()=>{if(input.checkValidity())changeNativeField(id,name,detail,input.value)}
+  wrap.append(node('span','',label),input);panel.append(wrap)
+ }
+ const done=node('button','','Done');done.type='button';done.onclick=()=>{box.close();renderVideoConfig(true);refreshPrice()};panel.append(done);box.append(panel)
+}
+function renderNativeVideo(id,detail){
+ restoreNativeVideo();nativeVideoActive=true
+ const available=name=>!!detail?.specs?.[name],pick=names=>names.find(available),used=new Set()
+ const fixed=({MuseVideo2Generate:'720p',MuseVideo2VideoEdit:'720p',MuseVideo2VideoExtend:'720p',KlingV45PreviewVideoGenerate:'1080p',KlingV45PreviewDraftGenerate:'480p'})[id]
+ const pairs=[
+ ['Duration',pick(['duration']),'Duration'],
+ ['Ratio',pick(['aspect_ratio']),'Ratio'],
+ ['Quality',pick(['resolution','size','quality']),'Resolution'],
+ ['Audio',pick(['generate_audio','sound','enable_audio']),'Audio'],
+ ['Bitrate',pick(['bitrate']),'Bitrate']
+ ]
+ for(const [original,name,mainLabel] of pairs){
+  const button=nativeVideoButtons.get(original);if(!button)continue
+  if(!name){
+   if(original==='Quality'&&fixed){writeNativeTile(button,'Resolution',fixed);button.ariaDisabled='true';button.onclick=e=>{e.stopPropagation()};continue}
+   button.classList.add('schema-hidden');continue
+  }
+  used.add(name);const label=name==='quality'?'Quality':name==='size'?'Size':mainLabel
+  const current=valueForField(id,name,detail);writeNativeTile(button,label,displayField(name,current))
+  button.setAttribute('aria-haspopup',original==='Audio'&&['bool','boolean'].includes(detail.specs[name].type)?'false':'menu')
+  if(original==='Audio'){const on=String(current)==='true';button.setAttribute('aria-pressed',String(on));button.classList.toggle('native-audio-off',!on)}
+  button.onclick=e=>{e.preventDefault();e.stopPropagation();if(original==='Audio'&&['bool','boolean'].includes(detail.specs[name].type)){changeNativeField(id,name,detail,String(current)!=='true');renderVideoConfig(true);refreshPrice()}else modelFieldMenu(button,id,name,detail)}
+ }
+ if(!detail){videoConfigBox.append(node('small','schema-note','Refresh models to load settings.'));return}
+ const extras=Object.keys(detail.specs).filter(name=>!used.has(name)&&!['prompt','enable_safety_checker'].includes(name))
+ if(extras.length){
+  const original=nativeVideoButtons.get('Bitrate')
+  const more=original?original.cloneNode(true):node('button','studio-template','More settings')
+  more.removeAttribute('id');more.removeAttribute('aria-describedby');more.classList.remove('schema-hidden');more.disabled=false;more.removeAttribute('aria-disabled');more.dataset.nativeMore='true';more.type='button'
+  if(original){writeNativeTile(more,'More settings','');more.removeAttribute('title')}
+  more.ariaLabel='More settings';more.onclick=e=>{e.stopPropagation();openExtraFields(id,detail,extras)};videoConfigBox.append(more)
+ }
+}
 function renderVideoConfig(force=false){
  if(!(videoPage||audioPage)||!videoConfigBox||!composer)return
  const active=providerFor(medium)==='youart',id=modelId(),detail=active?detailFor(id):null
  if(audioPage){const oldPanel=q('[data-audio-voice-panel-toggle]',composer);if(oldPanel)oldPanel.classList.toggle('schema-hidden',active);const hint=q('[data-prompt-placeholder]',composer);if(hint)hint.textContent=active?'Describe speech, sound or original audio for the selected model.':'Write exactly what the voice will read out loud.'}
  videoConfigBox.hidden=!active
- for(const b of all('button[aria-label], [aria-label="Audio"]',composer)){
+ if(!nativeVideoButtons)for(const b of all('button[aria-label], [aria-label="Audio"]',composer)){
   if(videoConfigBox.contains(b))continue
   if(['Duration','Ratio','Aspect ratio','Quality','Bitrate','Audio','Voice','Speed'].includes(b.ariaLabel))b.classList.toggle('schema-hidden',active)
  }
- if(!active){videoControlsKey='';renderReferenceControls();return}
+ if(!active){if(nativeVideoButtons&&nativeVideoActive){restoreNativeVideo();nativeVideoActive=false}videoControlsKey='';renderReferenceControls();return}
  const signature=id+JSON.stringify(detail?.specs||{})
  if(!force&&signature===videoControlsKey){renderReferenceControls();return}
  videoControlsKey=signature;videoConfigBox.replaceChildren()
+ if(nativeVideoButtons){renderNativeVideo(id,detail);renderReferenceControls();return}
  if(!detail){videoConfigBox.append(node('p','schema-note','Refresh models to load settings.'));renderReferenceControls();return}
  const main=node('div','schema-grid'),advanced=node('details','schema-advanced'),advancedGrid=node('div','schema-grid')
  advanced.append(node('summary','','More settings'),advancedGrid)
@@ -1562,7 +1673,14 @@ function mountVideoExtras(){
  const mediaField=videoPage&&q('[data-slot=composer-media-field]',composer)
  if(mediaField&&mediaField.parentElement){mediaField.after(refTools);refTools.after(videoReferenceInfo)}else mount(refTools)
  const defaultGrid=videoPage&&q('fieldset.studio-settings-card',composer)
- if(defaultGrid){defaultGrid.classList.add('studio-native-grid');defaultGrid.append(videoConfigBox)}else mount(videoConfigBox)
+ if(defaultGrid){
+  const originals=all(':scope > button[aria-label]',defaultGrid).filter(b=>['Duration','Ratio','Quality','Bitrate','Audio'].includes(b.ariaLabel))
+  if(originals.length>=4){
+   nativeVideoButtons=new Map(originals.map(b=>[b.ariaLabel,b]));nativeVideoOriginals=new Map(originals.map(b=>[b,{html:b.innerHTML,click:b.onclick,label:b.ariaLabel,title:b.title,disabled:b.disabled,pressed:b.getAttribute('aria-pressed')}]))
+   defaultGrid.classList.add('studio-original-grid');videoConfigBox.classList.add('studio-original-extra')
+  }else defaultGrid.classList.add('studio-native-grid')
+  defaultGrid.append(videoConfigBox)
+ }else mount(videoConfigBox)
  wrap.append(videoPrice)
  if(footer)footer.prepend(wrap);else composer.append(wrap)
  renderVideoConfig(true);refreshPrice()
