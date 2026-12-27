@@ -523,6 +523,10 @@ function mountEditor(){
  if(!modelButton||!submitButton)return
  composer=form
  submitLabel=all('span',submitButton).find(n=>text(n)==='Generate')
+ if(videoPage){
+  // Captured marketing credit count is not a provider charge. Keep only the action.
+  submitLabel=node('span','','Generate');submitButton.replaceChildren(submitLabel)
+ }
  if(!editor.ariaLabel)editor.setAttribute('aria-label','Prompt')
  if(!modelButton.ariaLabel)modelButton.setAttribute('aria-label','Model')
  form.onsubmit=e=>{e.preventDefault();e.stopPropagation();generateMedia()}
