@@ -233,3 +233,5 @@ html:is(:root,#app#app#app#app) {
  .studio-generation-form .studio-settings-card>div:first-child{grid-column:1/-1}
  .studio-generation-form .schema-note{font-size:11px;color:#aaa}
 }
+html:is(:root,#app#app#app#app) .studio-native-grid .studio-native-settings>.schema-grid{width:100%!important;flex:1 1 100%!important;align-self:stretch!important;box-sizing:border-box;padding:0 6px!important;grid-template-columns:repeat(2,minmax(0,1fr))!important}
+html:is(:root,#app#app#app#app) .studio-native-grid .studio-native-settings>.schema-grid>.schema-field{width:100%!important;max-width:none!important;min-width:0!important}
