@@ -12,18 +12,19 @@ const errors = {
   429: 'YouArt is busy. Wait a minute before checking again.'
 }
 const reply = (data,status=200) => Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
-function mediaUrl(outputs) {
-  const todo=[outputs]
+function mediaUrls(outputs) {
+  const todo=[outputs], found=[]
   while(todo.length) {
     const value=todo.shift()
     if(value && typeof value==='object') todo.push(...Object.values(value))
     else if(typeof value==='string' && value.startsWith('https://')) {
       try {
         const u=new URL(value)
-        if(!u.username&&!u.password&&!u.port&&(u.hostname==='youart.ai'||u.hostname.endsWith('.youart.ai')))return u.href
+        if(!u.username&&!u.password&&!u.port&&(u.hostname==='youart.ai'||u.hostname.endsWith('.youart.ai')))found.push(u.href)
       } catch {}
     }
   }
+  return [...new Set(found)].slice(0,20)
 }
 export async function onRequestPost({request}) {
   if(request.headers.get('Origin')!==new URL(request.url).origin) return reply({error:'Invalid origin.'},403)
@@ -47,20 +48,21 @@ export async function onRequestPost({request}) {
   if(data.action==='status'&&typeof data.id==='string'&&idPattern.test(data.id)) url+='/'+data.id
   else if(data.action==='submit'){
     if(typeof data.model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/.test(data.model)||
-       typeof data.prompt!=='string'||!data.prompt.trim()||data.prompt.length>100000||
+       typeof data.prompt!=='string'||(!data.schemaVideo&&!data.prompt.trim())||data.prompt.length>100000||
        typeof data.idempotencyKey!=='string'||!/^[0-9a-f-]{36}$/i.test(data.idempotencyKey))
       return reply({error:'Enter a valid model and a prompt of up to 100,000 characters.'},400)
     const params={prompt:data.prompt.trim()}
     const ratio=data.ratio||'1:1'
     const sizes={'1:1':'square_hd','4:3':'landscape_4_3','3:4':'portrait_4_3','16:9':'landscape_16_9','9:16':'portrait_16_9'}
-    if(!/^(?:auto|\d{1,3}:\d{1,3})$/.test(ratio))return reply({error:'Invalid aspect ratio.'},400)
+    if(!data.schemaVideo&&!/^(?:auto|adaptive|\d{1,3}:\d{1,3})$/.test(ratio))return reply({error:'Invalid aspect ratio.'},400)
     const family=data.model.toLowerCase().replace(/[^a-z0-9]/g,'')
     const resolution=['1K','2K','4K','8K','480p','720p','1080p'].includes(data.resolution)?data.resolution:null
     if(data.schemaVideo===true){
       // Only scalar settings; the provider validates its own schema and price.
       for(const [key,val] of Object.entries(data.fields||{})){
-        if(!/^[a-z][a-z0-9_]{0,63}$/.test(key)||['prompt','__proto__','constructor','prototype'].includes(key))continue
-        if(typeof val==='boolean'||typeof val==='number'&&Number.isFinite(val)||typeof val==='string'&&val.length<=256)params[key]=val
+        if(!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key)||['prompt','__proto__','constructor','prototype'].includes(key))continue
+        if(key==='enable_safety_checker'){params[key]=true;continue}
+        if(typeof val==='boolean'||typeof val==='number'&&Number.isFinite(val)||typeof val==='string'&&val.length<=20000)params[key]=val
       }
     }else if(family.includes('gptimage')){
       if(!Object.hasOwn(sizes,ratio))return reply({error:'Choose a supported GPT Image aspect ratio.'},400)
@@ -87,9 +89,9 @@ export async function onRequestPost({request}) {
     if(data.inputs){
       let count=0
       for(const [field,urls] of Object.entries(data.inputs)){
-        if(!/^(?:images?|videos?|audios?|first_frame|end_frame|keyframe)$/.test(field)||!Array.isArray(urls))return reply({error:'Invalid reference field.'},400)
+        if(!/^(?:images?|videos?|audios?|first_frame|start_frame|end_frame|keyframes?|reference_images?|reference_videos?|reference_audios?|source_video)$/.test(field)||!Array.isArray(urls))return reply({error:'Invalid reference field.'},400)
         for(const url of urls){
-          if(++count>60||typeof url!=='string'||url.length>4096||!/^https:\/\//.test(url))return reply({error:'Invalid reference URL.'},400)
+          if(++count>70||typeof url!=='string'||url.length>4096||!/^https:\/\//.test(url))return reply({error:'Invalid reference URL.'},400)
         }
         inputs[field]=urls
       }
@@ -110,6 +112,6 @@ export async function onRequestPost({request}) {
     const job=await res.json()
     const id=job.id||data.id
     if(!id||!idPattern.test(id))throw Error()
-    return reply({id,status:job.status||'queued',url:mediaUrl(job.outputs),estimated_cost_usd:typeof job.estimated_cost_usd==='number'?job.estimated_cost_usd:null,usd_cost:typeof job.usd_cost==='number'?job.usd_cost:null,error:typeof job.error?.message==='string'?job.error.message.replace(/https?:\/\/\S+|ya_[a-zA-Z0-9_.-]+/g,'[redacted]').slice(0,300):undefined})
+    const urls=mediaUrls(job.outputs);return reply({id,status:job.status||'queued',url:urls[0],urls,estimated_cost_usd:typeof job.estimated_cost_usd==='number'?job.estimated_cost_usd:null,usd_cost:typeof job.usd_cost==='number'?job.usd_cost:null,error:typeof job.error?.message==='string'?job.error.message.replace(/https?:\/\/\S+|ya_[a-zA-Z0-9_.-]+/g,'[redacted]').slice(0,300):undefined})
   }catch{return reply({error:'YouArt did not return a usable response. Check your job before retrying.'},502)}
 }

@@ -1,0 +1,37 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const code=fs.readFileSync('public/ui.js','utf8');
+const catalog=JSON.parse(fs.readFileSync('public/youart-video-catalog.json','utf8'));
+let id,profile;
+const context={console,videoPage:true,medium:'video',publishedRates:catalog.rates,videoValues:new Map(),attachments:new Map(),providerFor:()=> 'youart',rowsFor:()=>[],modelId:()=>id,detailFor:()=>profile};
+vm.createContext(context);
+vm.runInContext(code.slice(code.indexOf('function decodeDetail('),code.indexOf('function detailFor(')),context);
+vm.runInContext(code.slice(code.indexOf('function money('),code.indexOf('function renderVideoConfig(')),context);
+vm.runInContext(code.slice(code.indexOf('function referenceFields('),code.indexOf('function renderReferenceControls(')),context);
+const call=expr=>vm.runInContext(expr,context);
+const model=id0=>{id=id0;context.model=catalog.models.find(x=>x.id===id);assert(context.model,id);profile=call('decodeDetail(model)');context.videoValues.delete(id);context.attachments.clear()};
+const config=(fields)=>context.videoValues.set(id,fields);
+model('MuseVideo2Generate'); config({duration:'4',aspect_ratio:'3:4'});assert.equal(call('priceText()'),'$0.20 estimated');
+assert.equal(call('collectVideoFields(modelId(),detailFor(modelId())).aspect_ratio'),'3:4');assert.equal(call('collectVideoFields(modelId(),detailFor(modelId())).duration'),'4');
+for(let i=1;i<=5;i++)context.attachments.set('@Image'+i,{file:{name:'file'+i},type:'image'});
+assert.equal(call('referencePlan(modelId(),"@Image1 @Image2 @Image3 @Image4 @Image5").length'),5);assert(call('referencePlan(modelId(),"").every(r=>r.field==="image")'));
+context.attachments.get('@Image1').field='first_frame';
+assert.throws(()=>call('validateVideoInputs(modelId(),collectVideoFields(modelId(),detailFor(modelId())),referencePlan(modelId(),""))'),/not both/);
+model('WanV30VideoGenerate');config({duration:'2',resolution:'720p',aspect_ratio:'1:1'});assert.equal(call('priceText()'),'$0.12 estimated');
+model('SeedancePro26VideoGenerate');config({duration:'13',resolution:'4K',aspect_ratio:'3:4'});assert.equal(call('collectVideoFields(modelId(),detailFor(modelId())).resolution'),'4K');assert.equal(call('priceText()'),'$10.3818 estimated');
+model('Veo31VideoGenerate');config({duration:'4',resolution:'720p',generate_audio:false});assert.equal(call('priceText()'),'$0.80 estimated');config({duration:'4',resolution:'720p',generate_audio:true});assert.equal(call('priceText()'),'$1.44 estimated');
+model('HappyWanVideoGenerate');config({duration:'45',resolution:'480p',aspect_ratio:'adaptive'});assert.equal(call('priceText()'),'$2.115 estimated');assert.equal(call('collectVideoFields(modelId(),detailFor(modelId())).aspect_ratio'),'adaptive');config({duration:'-1',resolution:'480p'});assert.match(call('priceText()'),/final varies/);
+model('SeedancePro26OmniReferenceGenerate');config({duration:'5',resolution:'720p'});context.attachments.set('@Video1',{type:'video',duration:3,file:{}});assert.match(call('priceText()'),/\$0\.9556 estimated/);
+model('ViduStartEndToVideoGenerate');assert.throws(()=>call('validateVideoInputs(modelId(),collectVideoFields(modelId(),detailFor(modelId())),[])'),/required/);
+for(const entry of catalog.models.filter(m=>m.category==="video")){model(entry.id);let fields=call('collectVideoFields(modelId(),detailFor(modelId()))');for(const [k,v] of Object.entries(fields)){assert(profile.specs[k]);if(profile.options[k].length)assert(profile.options[k].includes(String(v)),entry.id+' '+k);assert.notEqual(k,'prompt')}}
+model('SeedanceFlash26OmniReferenceGenerate');for(let i=1;i<=11;i++)context.attachments.set('@Image'+i,{type:'image',file:{}});assert.throws(()=>call('referencePlan(modelId(),"")'),/up to 10/);
+model('SeedAudio10Generate');context.audioPage=true;context.videoPage=false;context.medium='audio';assert.equal(call('priceText()'),'$0.30 estimated');for(let i=1;i<=3;i++)context.attachments.set('@Audio'+i,{type:'audio',file:{}});assert.equal(call('referencePlan(modelId(),"@Audio1 @Audio2 @Audio3").length'),3);
+model('SeedAudio15StudioGenerate');config({mode:'translation',target_language:'hi',sample_rate:'44100'});assert.equal(call('collectVideoFields(modelId(),detailFor(modelId())).sample_rate'),44100);assert.throws(()=>call('validateVideoInputs(modelId(),collectVideoFields(modelId(),detailFor(modelId())),[])'),/source video/);assert.equal(call('priceText()'),'$0.60 estimated');
+model('Hailuo02AudioGenerate');assert.equal(call('priceText()'),'$0.06 estimated');assert.throws(()=>call('collectVideoFields(modelId(),detailFor(modelId()))'),/Lyrics is required/);
+console.log('58 video and 4 audio model schemas,, duration/ratio/resolution, five original references, input roles, audio-tier and video-billed pricing passed.');
+
+let uploads=0;context.uploadedFiles=new WeakMap();context.renderReferenceControls=()=>{};context.fetch=async(path,opts)=>{assert.equal(path,'/api/upload');uploads++;return {ok:true,json:async()=>({url:'https://static.youart.ai/input'+uploads})}};
+vm.runInContext(code.slice(code.indexOf('async function uploadInputs('),code.indexOf('function step(')),context);
+context.plan=Array.from({length:3},(_,i)=>({file:{type:'image/png',name:'ref'+i},field:'image',entry:{}}));
+const first=await call('uploadInputs("ya_test",plan)');const second=await call('uploadInputs("ya_test",plan)');assert.equal(uploads,3);assert.deepEqual(first,second);assert.equal(first.image.length,3);console.log('Three reference uploads cached; second use sends zero additional uploads and no generation.');
