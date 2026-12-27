@@ -514,7 +514,7 @@ function refreshControls(){
  const banner=videoPage&&q('p.truncate',composer)
  if(banner){
   banner.textContent=nameFor(p,medium,m)
-  if(banner.nextElementSibling)banner.nextElementSibling.textContent=providerNames[p]+' · Model-specific settings'
+  if(banner.nextElementSibling)banner.nextElementSibling.textContent=providerNames[p]
  }
  modelButton.title=nameFor(p,medium,m)
  syncSettings();loadDetail();renderVideoConfig();refreshPrice()
@@ -1237,9 +1237,13 @@ function validateVideoInputs(id,fields,plan){
 function renderReferenceControls(){
  if(!(videoPage||audioPage)||!videoReferenceInfo)return
  const active=providerFor(medium)==='youart',detail=active?detailFor(modelId()):null
- videoReferenceInfo.textContent=detail?.fields?.length?'Supported inputs: '+detail.fields.map(f=>f.replaceAll('_',' ')).join(' · '):active?'This model has no documented reference inputs.':'Provider-specific reference support'
+ const inputNames=detail?.fields?.map(f=>({first_frame:'First frame',start_frame:'Start frame',end_frame:'End frame',image:'Image',images:'Images',video:'Video',videos:'Videos',audio:'Audio',audios:'Audio'})[f]||f.replaceAll('_',' '))||[]
+ const refLabel=videoPage&&all('[data-slot=composer-media-field] span',composer).find(e=>e.dataset.referenceTypes==='true'||(!e.children.length&&['Image · Video · Audio','Local preview only'].includes(text(e))))
+ if(refLabel){refLabel.dataset.referenceTypes='true';refLabel.textContent=active?(inputNames.join(' · ')||'No references for this model'):'Provider-specific references'}
+ videoReferenceInfo.textContent=refLabel?'':inputNames.length?inputNames.join(' · '):active?'No references for this model':''
+ videoReferenceInfo.hidden=!videoReferenceInfo.textContent
  const related={SeedancePro26VideoGenerate:'SeedancePro26OmniReferenceGenerate',SeedanceFlash26VideoGenerate:'SeedanceFlash26OmniReferenceGenerate',SeedancePro25VideoGenerate:'SeedancePro25OmniReferenceGenerate',SeedanceFlash25VideoGenerate:'SeedanceFlash25OmniReferenceGenerate',HappyWanVideoGenerate:'HappyWanOmniReferenceGenerate',KlingV40VideoGenerate:'KlingV40ReferenceGenerate'}[modelId()]
- if(active&&related&&publishedModels.has(related)){const button=node('button','studio-template ref-switch','Use '+nameFor('youart','video',related)+' for multiple references');button.type='button';button.onclick=e=>{e.stopPropagation();useModel('youart',related)};videoReferenceInfo.append(button)}
+ if(active&&related&&publishedModels.has(related)){const button=node('button','studio-template ref-switch','Use '+nameFor('youart','video',related)+' for multiple references');button.type='button';button.onclick=e=>{e.stopPropagation();useModel('youart',related)};videoReferenceInfo.append(button);videoReferenceInfo.hidden=false}
  for(const [tag,item] of attachments){
   if(!item.meta)continue
   item.meta.querySelector('select')?.remove()
@@ -1253,7 +1257,7 @@ function renderReferenceControls(){
    item.meta.append(select)
   }
  }
- if(videoUploadButton){videoUploadButton.disabled=!active||!keyFor('youart')||!attachments.size||busy;videoUploadButton.textContent=attachments.size&&[...attachments.values()].every(x=>x.url&&uploadedFiles.get(x.file)?.key===keyFor('youart'))?'References ready':'Upload references'}
+ if(videoUploadButton){videoUploadButton.hidden=!active||!detail?.fields?.length;videoUploadButton.disabled=!active||!keyFor('youart')||!attachments.size||busy;videoUploadButton.textContent=attachments.size&&[...attachments.values()].every(x=>x.url&&uploadedFiles.get(x.file)?.key===keyFor('youart'))?'References ready':'Upload references'}
 }
 function normalizeMentions(prompt,plan){
  const map=new Map(),counts={}
@@ -1488,17 +1492,15 @@ function renderVideoConfig(force=false){
  const signature=id+JSON.stringify(detail?.specs||{})
  if(!force&&signature===videoControlsKey){renderReferenceControls();return}
  videoControlsKey=signature;videoConfigBox.replaceChildren()
- const headline=node('div','schema-head');headline.append(node('strong','','Model settings'),node('small','',modelDetails.get(id)?'API schema':'Published provider schema'))
- videoConfigBox.append(headline)
- if(!detail){videoConfigBox.append(node('p','schema-note','Model schema unavailable. Connect or refresh API models.'));renderReferenceControls();return}
+ if(!detail){videoConfigBox.append(node('p','schema-note','Refresh models to load settings.'));renderReferenceControls();return}
  const main=node('div','schema-grid'),advanced=node('details','schema-advanced'),advancedGrid=node('div','schema-grid')
- advanced.append(node('summary','','Advanced model options'),advancedGrid)
+ advanced.append(node('summary','','More settings'),advancedGrid)
  const values=videoValues.get(id)||{};videoValues.set(id,values)
  const quick=new Set(['duration','aspect_ratio','resolution','size','quality','generate_audio','sound','enable_audio','mode','num_frames','frames_per_second'])
  for(const [name,spec] of Object.entries(detail.specs)){
   if(name==='prompt'||name==='enable_safety_checker')continue
   const options=detail.options[name]||[],wrap=node('label','schema-field')
-  const label=spec.label||name.replaceAll('_',' ');wrap.append(node('span','',label))
+  const label=({aspect_ratio:'Ratio',duration:'Duration',resolution:'Resolution',generate_audio:'Audio',sound:'Audio',enable_audio:'Audio',frames_per_second:'Frame rate',num_frames:'Frames'})[name]||spec.label||name.replaceAll('_',' ');wrap.append(node('span','',label))
   let input
   if(options.length){input=node('select');for(const val of options)input.add(choose(val,name==='duration'?(val==='-1'?'Auto':val+' s'):val))}
   else if(['bool','boolean'].includes(spec.type)){input=node('select');input.add(choose('true','On'));input.add(choose('false','Off'))}
@@ -1513,10 +1515,9 @@ function renderVideoConfig(force=false){
  }
  if(!detail.specs.resolution&&!detail.specs.size){
   const fixed=({MuseVideo2Generate:'720p',MuseVideo2VideoEdit:'720p',MuseVideo2VideoExtend:'720p',KlingV45PreviewVideoGenerate:'1080p',KlingV45PreviewDraftGenerate:'480p'})[id]
-  if(fixed)main.append(node('span','schema-fixed','Resolution: '+fixed+' (fixed)'))
+  if(fixed){const tile=node('div','schema-field schema-fixed');tile.append(node('span','','Resolution'),node('strong','',fixed));main.append(tile)}
  }
  videoConfigBox.append(main)
- const inspect=node('button','studio-template','Inspect API request');inspect.type='button';inspect.onclick=e=>{e.stopPropagation();try{const fields=collectVideoFields(id,detail,true),plan=referencePlan(id,(editor.value??editor.innerText));const inputs={};for(const r of plan)(inputs[r.field]??=[]).push('[original '+r.tag+' uploaded URL]');const out=node('textarea','api-request-preview');out.readOnly=true;out.value=JSON.stringify({model:id,params:{prompt:normalizeMentions((editor.value??editor.innerText),plan),...fields},...(plan.length?{inputs}:{})},null,2);dialog('API payload preview','Exact model settings and input names. File URLs are redacted; no generation submitted.');box.append(out)}catch(err){dialog('Check references',err.message)}};videoConfigBox.append(inspect)
  if(advancedGrid.children.length)videoConfigBox.append(advanced)
  renderReferenceControls()
 }
@@ -1540,7 +1541,7 @@ function mountVideoExtras(){
   if(hero)hero.classList.add('studio-compact-cover')
  }
  const mount=element=>{if(scroll===composer&&footer)composer.insertBefore(element,footer);else scroll.append(element)}
- videoConfigBox=node('section','video-schema');videoConfigBox.ariaLabel='Model-specific video settings'
+ videoConfigBox=node('div','video-schema studio-native-settings');videoConfigBox.ariaLabel='Generation settings'
  const refTools=node('div','studio-reference-tools')
 
  videoReferenceInfo=node('small','schema-reference-info','Select a model to check its reference types.')
@@ -1549,7 +1550,6 @@ function mountVideoExtras(){
  videoReferenceInfo.title='Supported inputs depend on the selected model. Upload sends originals to your provider.'
  mount(videoReferenceInfo)
  videoPrice=node('span','video-price','Cost: loading provider rates')
- const badge=node('span','video-price-note','USD · estimate')
  const templates=node('button','studio-template','Templates')
  templates.type='button'
  templates.onclick=e=>{e.stopPropagation();simpleChoices(templates,['Cinematic commercial','Product reveal','AI UGC ad','Character-driven story','Motion graphics'],v=>{
@@ -1558,8 +1558,12 @@ function mountVideoExtras(){
   editor.dispatchEvent(new Event('input',{bubbles:true}));editor.focus()
  })}
  if(videoPage)refTools.append(templates)
- refTools.append(videoUploadButton);mount(refTools);mount(videoConfigBox)
- wrap.append(videoPrice,badge)
+ refTools.append(videoUploadButton)
+ const mediaField=videoPage&&q('[data-slot=composer-media-field]',composer)
+ if(mediaField&&mediaField.parentElement){mediaField.after(refTools);refTools.after(videoReferenceInfo)}else mount(refTools)
+ const defaultGrid=videoPage&&q('fieldset.studio-settings-card',composer)
+ if(defaultGrid){defaultGrid.classList.add('studio-native-grid');defaultGrid.append(videoConfigBox)}else mount(videoConfigBox)
+ wrap.append(videoPrice)
  if(footer)footer.prepend(wrap);else composer.append(wrap)
  renderVideoConfig(true);refreshPrice()
 }

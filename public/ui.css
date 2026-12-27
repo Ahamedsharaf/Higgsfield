@@ -211,3 +211,25 @@ html:is(:root,#app#app#app#app) {
  html:is(:root,#app#app#app#app) .studio-generation-form .studio-compact-cover>div{height:72px!important}
  html:is(:root,#app#app#app#app) .studio-generation-form .schema-field :is(select,input,textarea){font-size:16px}
 }
+
+/* Native editor tiles: keep model-aware controls in the original settings grid. */
+html:is(:root,#app#app#app#app) {
+ .studio-generation-form .studio-native-grid>.studio-native-settings{grid-column:1/-1}
+ .studio-generation-form .studio-native-settings{display:block;border:0!important;background:transparent!important;padding:0!important;margin:0!important;border-radius:0!important;min-width:0}
+ .studio-generation-form .studio-native-settings[hidden],.studio-generation-form .schema-reference-info[hidden],.studio-generation-form .studio-template[hidden]{display:none!important}
+ .studio-generation-form .studio-native-settings .schema-grid{gap:8px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+ .studio-generation-form .studio-native-settings .schema-field{position:relative;display:flex;min-height:52px;justify-content:center;padding:8px 10px!important;gap:3px;background:#ffffff0a;border:1px solid #ffffff09;border-radius:12px;box-sizing:border-box;color:#a1a1a7;font-size:11px;line-height:1.25}
+ .studio-generation-form .studio-native-settings .schema-field:hover{background:#ffffff10}
+ .studio-generation-form .studio-native-settings .schema-field :is(select,input,textarea){padding:0!important;min-height:18px;border:0;background:transparent;color:#f3f3f5;font-size:13px;font-weight:550;line-height:1.2}
+ .studio-generation-form .studio-native-settings .schema-field select{cursor:pointer}
+ .studio-generation-form .studio-native-settings .schema-field select option{background:#242428;color:#fff}
+ .studio-generation-form .studio-native-settings .schema-field strong{font-size:13px;color:#f3f3f5;font-weight:550}
+ .studio-generation-form .studio-native-settings .schema-advanced{margin-top:8px!important}
+ .studio-generation-form .studio-native-settings .schema-advanced summary{color:#b8b8bf;cursor:pointer;padding:7px 10px!important;border-radius:10px;background:#ffffff08;font-size:12px}
+ .studio-generation-form .studio-reference-tools{margin:2px 0!important}
+ .studio-generation-form .studio-reference-tools .studio-template{border-radius:9px;font-size:11px}
+ .studio-generation-form .studio-reference-tools:empty{display:none!important}
+ .studio-generation-form .studio-video-scroll{scrollbar-width:thin!important}
+ .studio-generation-form .studio-settings-card>div:first-child{grid-column:1/-1}
+ .studio-generation-form .schema-note{font-size:11px;color:#aaa}
+}
