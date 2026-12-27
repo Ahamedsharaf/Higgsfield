@@ -41,6 +41,7 @@ export async function onRequestPost({request}) {
     data=JSON.parse(await new Blob(chunks).text())
     if(!data||typeof data!=='object')throw Error()
   }catch{return reply({error:'Invalid request.'},400)}
+  if(bytes>12000&&!data.inputs)return reply({error:"Request too large."},413)
   let url=base
   const options={headers:{Authorization:auth},redirect:'error',signal:AbortSignal.timeout(30000)}
   if(data.action==='status'&&typeof data.id==='string'&&idPattern.test(data.id)) url+='/'+data.id

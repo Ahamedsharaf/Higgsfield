@@ -115,6 +115,7 @@ function categorize(list,p){
 }
 function persistCatalog(p,list){
  catalogs[p]=list
+ tab['catalog_time_'+p]=Date.now()
  if(list)tab.setItem('catalog_'+p,JSON.stringify(list))
  else tab.removeItem('catalog_'+p)
  for(const type of types){
@@ -245,9 +246,21 @@ function showApiSettings(wanted=providerFor(medium)){
  }
  display()
 }
+function modelIcon(row,provider){
+ const mark=node('span','model-mark')
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ const use=document.createElementNS(svg.namespaceURI,'use')
+ const slug=(row.name+' '+row.id).toLowerCase().replace(/[^a-z0-9]/g,'')
+ const family=['seedance','seedream','kling','nano','flux','ideogram','recraft','grok','soul','muse','minimax','genkai','wan','happy','gemini','magi','openai'].find(x=>slug.includes(x))
+ const id=family||(/gpt|dalle/.test(slug)||provider==='openai'?'openai':/veo|imagen|banana/.test(slug)?'nano':medium)
+ use.setAttribute('href','/model-icons.svg#'+id)
+ svg.setAttribute('aria-hidden','true');svg.append(use);mark.append(svg)
+ return mark
+}
 function selectModel(initial=providerFor(medium)){
  closeChoices()
  const panel=node('section','model-picker')
+ panel.setAttribute('role','dialog');panel.ariaLabel='Choose a model'
  const top=node('div','picker-head'),title=node('strong','',medium[0].toUpperCase()+medium.slice(1)+' models')
  const close=node('button','','×');close.ariaLabel='Close model selector';close.onclick=closeChoices
  top.append(title,close)
@@ -281,7 +294,10 @@ function selectModel(initial=providerFor(medium)){
   if(full||term)filtered.push(...(catalogs[p]||[]).filter(r=>r.type!==medium&&(r.name+' '+r.id).toLowerCase().includes(term)&&r.id!==active))
   message.textContent=!keyFor(p)?'Connect a key to load your models.':!catalogs[p]?'Built-in suggestions · Refresh to load your catalog.':filtered.length+' matches'
   if(!filtered.length)results.append(node('p','',p==='youart'&&audioPage?'Choose OpenAI or a speech-compatible custom API.':term?'No matching models.':'No compatible models found. Check your key or search by ID.'))
-  for(const row of filtered){
+  const featured=term||full||filtered.length<5?[]:filtered.filter(r=>r.id===active||Object.hasOwn(presets[p][medium],r.id)).slice(0,3)
+  if(featured.length)filtered.sort((a,b)=>Number(featured.includes(b))-Number(featured.includes(a)))
+  for(const [i,row] of filtered.entries()){
+   if(!term&&(i===0||i===featured.length))results.append(node('h3','picker-group',i===0&&featured.length?'Featured models':'All models'))
    const b=node('button','model-result'),copy=node('span','model-copy')
    const selected=active===row.id&&providerFor(medium)===p
    b.setAttribute('aria-pressed',String(selected));b.title=row.id
@@ -289,7 +305,7 @@ function selectModel(initial=providerFor(medium)){
    const unavailable=mismatch&&(row.type!=='other'||p!=='custom')
    if(unavailable)b.disabled=true
    copy.append(node('strong','',row.name),node('small','',unavailable?(row.type==='other'?'Other endpoint':row.type+' model'):mismatch?'Use as '+medium+' · Compatibility unknown':row.name===row.id?providerNames[p]:row.id))
-   b.append(node('span','model-mark',row.name.slice(0,2).toUpperCase()),copy,node('span','model-check',selected?'✓':''))
+   b.append(modelIcon(row,p),copy,node('span','model-check',selected?'✓':''))
    b.onclick=()=>{closeChoices();useModel(p,row.id);if(!keyFor(p))showApiSettings(p)}
    results.append(b)
   }
@@ -316,11 +332,25 @@ function selectModel(initial=providerFor(medium)){
   try{
    const list=await fetchCatalog(id,key)
    if(keyFor(id)!==key)return
-   persistCatalog(id,list);refreshControls();render()
+   const manual=types.filter(t=>catalogs[id]&&modelFor(id,t)&&!rowsFor(id,t).some(r=>r.id===modelFor(id,t))).map(t=>[modelKey(id,t),modelFor(id,t)])
+   persistCatalog(id,list)
+   for(const [k,v] of manual)tab.setItem(k,v)
+   refreshControls();render()
   }catch(e){if(p===id)message.textContent=e.message}
   finally{if(p===id)reload.disabled=false}
  }
- search.oninput=render
+ search.oninput=()=>{render();results.scrollTop=0}
+ panel.onkeydown=e=>{
+  const items=all('.model-result:enabled',results)
+  if(!items.length)return
+  if(e.key==='Enter'&&e.target===search){e.preventDefault();items[0].click()}
+  if(['ArrowUp','ArrowDown'].includes(e.key)){
+   e.preventDefault()
+   const i=items.indexOf(document.activeElement)+(e.key==='ArrowUp'?-1:1)
+   if(i<0)search.focus()
+   else items[Math.min(i,items.length-1)].focus()
+  }
+ }
  panel.onclick=e=>e.stopPropagation()
  render()
  positionPanel(modelButton,panel)
@@ -330,7 +360,7 @@ function selectModel(initial=providerFor(medium)){
   adjust();window.visualViewport?.addEventListener('resize',adjust)
   panel.cleanup=()=>window.visualViewport?.removeEventListener('resize',adjust)
  }else search.focus({preventScroll:true})
- if(keyFor(p)&&!catalogs[p])reload.click()
+ if(keyFor(p)&&(!catalogs[p]||Date.now()-Number(tab['catalog_time_'+p]||0)>300000))reload.click()
 }
 // Keep the captured desktop and mobile forms intact, including their icons and toolbars.
 const settings=audioPage?{Voice:'alloy',Speed:'1'}:videoPage
