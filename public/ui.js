@@ -484,31 +484,6 @@ function refreshControls(){
  submitButton.disabled=busy
  submitButton.title=action+' · '+providerNames[p]+' sets actual usage charges'
 }
-function setupSettingsScroll(viewport){
- const [left,right]=all('[data-slot=scroll-area-button]',viewport.parentElement)
- if(!left||!right)return
- function update(){
-  const end=viewport.scrollWidth-viewport.clientWidth-viewport.scrollLeft
-  for(const [b,hidden] of [[left,viewport.scrollLeft<1],[right,end<1]]){
-   b.classList.toggle('pointer-events-none',hidden)
-   b.classList.toggle('opacity-0',hidden)
-   b.classList.toggle('opacity-100',!hidden)
-   b.setAttribute('aria-hidden',String(hidden))
-   b.tabIndex=hidden?-1:0
-  }
-  for(const n of [viewport,viewport.parentElement]){
-   n.toggleAttribute('data-overflow-x-start',viewport.scrollLeft>=1)
-   n.toggleAttribute('data-overflow-x-end',end>=1)
-  }
- }
- for(const b of [left,right])b.onclick=e=>{
-  e.stopPropagation()
-  viewport.scrollBy({left:(b===left?-1:1)*Math.max(100,viewport.clientWidth-64),behavior:'smooth'})
- }
- viewport.addEventListener('scroll',update,{passive:true})
- new ResizeObserver(update).observe(viewport)
- update()
-}
 function mountEditor(){
  if(!videoPage&&!audioPage&&path!=='/ai/image')return
  editor=q('main [contenteditable=true],main textarea:not([hidden])')
@@ -582,8 +557,7 @@ function mountEditor(){
   }
  }
  if(!audioPage)setupMentions()
- const viewport=q('[data-slot=scroll-area-viewport]',form)
- if(viewport)setupSettingsScroll(viewport)
+
  refreshControls()
 }
 async function providerCall(path,key,data){
@@ -617,17 +591,17 @@ async function runYouArt(key,params){
   }
  }
  const deadline=Date.now()+300000
- while(Date.now()<deadline&&box.open&&q('.job-progress',box)){
+ while(Date.now()<deadline&&currentProgress?.isConnected){
   const job=await providerCall('youart',key,{action:'status',id:pending.id})
   if(job.status==='succeeded'){
    if(!job.url){
     tab.removeItem(storeName)
     throw new Error('Check YouArt for job '+pending.id+'. It returned no supported media link.')
    }
-   if(!box.open||!q('.job-progress',box))return
+   if(!currentProgress?.isConnected)return
    const file=await fetch('/api/youart-media',{method:'POST',body:job.url,redirect:'error'}).catch(()=>null)
    const blob=file?.ok?await file.blob().catch(()=>null):null
-   if(!box.open||!q('.job-progress',box))return
+   if(!currentProgress?.isConnected)return
    tab.removeItem(storeName)
    return {blob,model:pending.model,original:job.url}
   }
@@ -635,12 +609,12 @@ async function runYouArt(key,params){
    tab.removeItem(storeName)
    throw new Error('YouArt marked the job as '+job.status+'.')
   }
-  const message=q('.job-progress',box)
+  const message=currentProgress
   if(!message)break
-  message.textContent=(job.status==='queued'?'Queued':'Processing')+' · '+nameFor('youart',medium,pending.model)
+  message.textContent=job.status==='queued'?'Queued':'Generating'
   await new Promise(done=>setTimeout(done,3500))
  }
- if(box.open&&q('.job-progress',box))throw new Error('The job is still running. Use Resume to check its progress.')
+ if(currentProgress?.isConnected)throw new Error('The job is still running. Use Resume to check its progress.')
 }
 function generationOptions(provider,model){
  const params={},unsupported=[]
@@ -663,7 +637,7 @@ function generationOptions(provider,model){
  }
  if(gpt||provider==='openai')params.format=settings.Format?.toLowerCase()
  if(['Low','Medium','High'].includes(settings.Quality))params.quality=settings.Quality.toLowerCase()
- if(provider==='openai'&&settings.Background!=='Auto')params.background=settings.Background.toLowerCase()
+ if(provider==='openai'&&settings.Background&&settings.Background!=='Auto')params.background=settings.Background.toLowerCase()
  const supported={Format:params.format||schema.output_format,Quality:!youart||schema.resolution||schema.quality||gpt||nanoModel(model)||seedModel(model)||klingModel(model),
   Audio:params.sound!==undefined||schema.generate_audio||schema.sound,Background:provider==='openai',Thinking:schema.thinking_level,Ratio:true,Duration:true,'Aspect ratio':true}
  for(const label of changedSettings)if(!supported[label])unsupported.push(label)
@@ -679,7 +653,7 @@ async function compatibleVideo(p,key,model,prompt,ratio,duration){
   id=job.id;tab.setItem(name,id)
  }
  const deadline=Date.now()+600000
- while(box.open&&q('.job-progress',box)&&Date.now()<deadline){
+ while(currentProgress?.isConnected&&Date.now()<deadline){
   const job=await studio(p,key,{action:'status',id})
   if(['completed','succeeded','done'].includes(job.status)){
    const result=await studio(p,key,{action:'content',id})
@@ -690,15 +664,41 @@ async function compatibleVideo(p,key,model,prompt,ratio,duration){
    tab.removeItem(name)
    throw Error('Video job '+job.status+'.')
   }
-  const status=q('.job-progress',box)
+  const status=currentProgress
   if(!status)return
   status.textContent='Creating video'+(typeof job.progress==='number'?' · '+job.progress+'%':'…')
   await new Promise(done=>setTimeout(done,4000))
  }
- if(box.open&&q('.job-progress',box))throw Error('Video is still processing. Use Resume to check again.')
+ if(currentProgress?.isConnected)throw Error('Video is still processing. Use Resume to check again.')
 }
 function pendingKey(p){
  return p==='youart'?pendingName():videoPage?'pending_video_'+p:null
+}
+let canvas,currentProgress
+function canvasCard(prompt,ratio){
+ if(!canvas){
+  canvas=node('section','studio-canvas '+medium+'-canvas')
+  canvas.ariaLabel='Generated '+medium
+  const mobile=!!root.dataset.mobileView
+  const host=mobile?(audioPage?null:composer.parentElement.parentElement.parentElement.querySelector('section')):
+   videoPage?composer.closest('section')?.nextElementSibling:
+   audioPage?composer.closest('aside')?.nextElementSibling:q('#image-feed-loader')?.parentElement
+  if(host&&!host.contains(composer)&&!host.closest('form')){
+   host.classList.add('canvas-host')
+   host.append(canvas)
+  }else if(host&&medium==='image'&&!mobile){
+   host.append(canvas)
+  }else{
+   canvas.classList.add('inline-canvas')
+   composer.prepend(canvas)
+  }
+  canvas.onclick=e=>e.stopPropagation()
+ }
+ const card=node('article','generation-card loading')
+ card.title=prompt
+ if(ratio)card.style.aspectRatio=ratio.replace(':',' / ')
+ canvas.prepend(card);canvas.scrollTop=0
+ return card
 }
 async function generateMedia(index=1,confirmed=false){
  if(busy)return
@@ -727,8 +727,11 @@ async function generateMedia(index=1,confirmed=false){
  const pixels=p==='custom'?parseInt(settings.Quality)*1024||1024:1024
  const size=ratio==='3:2'?pixels*1.5+'x'+pixels:ratio==='2:3'?pixels+'x'+pixels*1.5:pixels+'x'+pixels
  busy=true;refreshControls()
- dialog(pending?'Checking job':'Generating '+medium,providerNames[p]+' · '+nameFor(p,medium,model))
- q('p',box).className='job-progress'
+ if(box.open)box.close()
+ const card=canvasCard(prompt,ratio)
+ currentProgress=node('span','job-progress','Generating')
+ currentProgress.setAttribute('role','status')
+ card.append(currentProgress)
  try{
   let result
   if(audioPage){
@@ -736,7 +739,7 @@ async function generateMedia(index=1,confirmed=false){
   }else if(p==='youart'){
    if(plan.length){
     params.inputs=await uploadInputs(key,plan)
-    if(!box.open||!q('.job-progress',box))return
+    if(!currentProgress?.isConnected)return
    }
    result=await runYouArt(key,{model,prompt,ratio,duration,...params})
   }else if(videoPage)result=await compatibleVideo(p,key,model,prompt,ratio,duration)
@@ -747,32 +750,39 @@ async function generateMedia(index=1,confirmed=false){
   if(videoPage||audioPage){media.controls=true;media.playsInline=true}
   else media.alt='Generated image'
   if(result.original&&!result.blob){
-   dialog('Generation complete','Preview unavailable. Open your result directly.',result.original,'Open result on YouArt')
+   const original=node('a','','Open result on YouArt')
+   original.href=result.original;original.target='_blank';original.rel='noreferrer'
+   card.replaceChildren(original)
    return
   }
   const format=result.format||'png'
   media.src=result.blob?URL.createObjectURL(result.blob):'data:image/'+format+';base64,'+result.image
-  dialog('Your generated '+medium,nameFor(p,medium,result.model||model),null,null,media)
+  const tools=node('div','card-tools')
+  const remove=node('button','','×')
+  remove.type='button';remove.ariaLabel='Remove result'
+  remove.onclick=()=>{if(media.src.startsWith('blob:'))URL.revokeObjectURL(media.src);card.remove()}
+  card.replaceChildren(media,tools)
+  tools.append(node('span','',nameFor(p,medium,result.model||model)),remove)
   const link=node('a','','Download '+medium)
   const ext=result.blob?.type.split('/')[1]?.split(';')[0]||format
   link.href=media.src;link.download='generated-'+medium+'.'+(ext==='quicktime'?'mov':ext==='mpeg'?'mp3':ext)
-  box.append(link)
+  tools.insertBefore(link,remove)
   if(index<count&&!pending){
    const next=node('button','job-action','Generate next ('+(index+1)+' of '+count+')')
-   next.onclick=()=>generateMedia(index+1,false);box.append(next)
+   next.type='button';next.onclick=()=>generateMedia(index+1,false);card.append(next)
   }
   media.onerror=()=>{
    media.remove()
-   box.insertBefore(node('p','','Your browser cannot preview this format. You can still download it.'),link)
+   card.prepend(node('p','','Preview unavailable. Download the file to open it.'))
   }
  }catch(error){
-  dialog('Generation unavailable',error.message)
+  card.replaceChildren(node('p','',error.message))
   if(storeName&&tab.getItem(storeName)){
    const remove=node('button','job-action','Forget pending job')
-   remove.onclick=()=>{tab.removeItem(storeName);refreshControls();box.close()}
-   box.append(node('small','','Forgetting a job does not cancel it at the provider. '),remove)
+   remove.type='button';remove.onclick=()=>{tab.removeItem(storeName);refreshControls();card.remove()}
+   card.append(node('small','','Forgetting a job does not cancel it at the provider. '),remove)
   }
- }finally{busy=false;refreshControls()}
+ }finally{card.classList.remove('loading');currentProgress=null;busy=false;refreshControls()}
 }
 for(const button of all('button')) if(text(button)==='Get started'){
  button.textContent='API key';button.setAttribute('aria-label','API key settings');button.onclick=e=>{e.preventDefault();e.stopPropagation();showApiSettings()}
