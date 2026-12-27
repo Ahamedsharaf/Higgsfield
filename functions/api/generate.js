@@ -17,13 +17,14 @@ export async function onRequestPost({ request }) {
   }
   let data;
   try { data = JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer())); } catch { return reply({ error: 'Invalid request.' }, 400); }
+  if (!data || typeof data !== 'object') return reply({error:'Invalid request.'},400);
   const prompt = typeof data.prompt === 'string' ? data.prompt.trim() : '';
   const model = typeof data.model === 'string' ? data.model.trim() : '';
   if (!prompt || prompt.length > 2000 || !MODEL_PATTERN.test(model)) return reply({ error: 'Enter a prompt and a valid OpenAI image model ID.' }, 400);
   try {
     const upstream = await fetch('https://api.openai.com/v1/images/generations', {
-      method: 'POST', headers: { 'Authorization': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, prompt, n: 1, size: '1024x1024' }), signal: AbortSignal.timeout(90000)
+      method: 'POST', redirect: 'error', headers: { 'Authorization': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, prompt, n: 1, size: ['1024x1536','1536x1024'].includes(data.size) ? data.size : '1024x1024' }), signal: AbortSignal.timeout(90000)
     });
     if (!upstream.ok) {
       const error = upstream.status === 401 ? 'The API key was rejected.' : upstream.status === 429 ? 'The provider rate limit or quota was reached.' : upstream.status === 400 || upstream.status === 404 ? 'The provider rejected this model or request. Check the model ID and account access.' : 'The image provider could not complete the request.';

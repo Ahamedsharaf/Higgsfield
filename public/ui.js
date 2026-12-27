@@ -10,33 +10,34 @@ async function fragment(name){
  const template=node('template');template.innerHTML=await resp.text()
  return template.content.firstElementChild
 }
+const playing=new Set()
+document.addEventListener('visibilitychange',()=>{
+ for(const v of playing){
+  if(document.hidden)v.pause()
+  else v.play().catch(()=>{})
+ }
+})
 const playback=new IntersectionObserver(items=>items.forEach(({target:v,isIntersecting:visible})=>{
  v.muted=true
- if(visible)v.play().catch(()=>{})
- else v.pause()
+ if(visible){
+  playing.add(v)
+  if(!document.hidden)v.play().catch(()=>{})
+ }else{
+  playing.delete(v)
+  v.pause()
+ }
 }))
 const watch=parent=>all('video[src]',parent).forEach(v=>playback.observe(v))
 watch(document)
-if(innerWidth<768)root.setAttribute('data-header-promotion','collapsed')
-function hidePromo(){
- q('#header-promotion')?.remove();root.removeAttribute('data-header-promotion')
- root.removeAttribute('data-header-promotion')
- sessionStorage.setItem('noPromo','1')
-}
-if(sessionStorage.noPromo)hidePromo()
-const counters=all('.tabular-nums').filter(x=>/^\d{2}$/.test(text(x))&&/^[hms]$/.test(text(x.nextElementSibling)))
-let remaining=counters.slice(0,3).reduce((v,n)=>v*60+Number(text(n)),0)
-setInterval(()=>{
- remaining=Math.max(0,remaining-1)
- for(const x of counters){
-  const unit=text(x.nextElementSibling)
-  x.textContent=String(unit==='h'?Math.floor(remaining/3600):unit==='m'?Math.floor(remaining/60)%60:remaining%60).padStart(2,'0')
- }
-},1000)
 const box=node('dialog','preview-box')
 document.body.append(box)
-function dialog(title,desc,link,action,media){
+function clearDialog(){
+ const url=q('a[download]',box)?.href
+ if(url?.startsWith('blob:'))URL.revokeObjectURL(url)
  box.replaceChildren()
+}
+function dialog(title,desc,link,action,media){
+ clearDialog()
  box.classList.toggle('preview-media',!!media)
  const close=node('button','preview-close','×')
  close.setAttribute('aria-label','Close')
@@ -52,60 +53,284 @@ function dialog(title,desc,link,action,media){
  }
  box.showModal()
 }
-box.onclose=()=>box.replaceChildren()
-box.onclick=e=>{if(e.target===box&&document.elementFromPoint(e.clientX,e.clientY)===box)box.close()}
-async function generateImage() {
- const editor=q('main [contenteditable=true],main textarea')
- const prompt=(editor?.value||editor?.innerText||'').trim()
- const key=sessionStorage.getItem('openai_key')||''
- const model=sessionStorage.getItem('openai_model')||'gpt-image-1'
- if(!key){showApiSettings();return}
- if(!prompt){dialog('Describe your image','Enter a prompt to start.');return}
- dialog('Generating image','Using '+model+'. This may take a moment.')
- try {
-  const response=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify({prompt,model})})
-  const result=await response.json()
-  if(!response.ok)throw new Error(result.error||'Unable to generate image.')
-  const image=node('img');image.src='data:image/png;base64,'+result.image;image.alt='Generated image'
-  dialog('Your generated image',result.model,null,null,image)
-  const link=node('a','','Download image');link.href=image.src;link.download='generated-image.png';box.append(link)
- } catch(error) {dialog('Image generation unavailable',error.message||'Please try again later.')}
+box.onclose=()=>{if(!box.open)clearDialog()}
+box.onclick=e=>{if(e.target!==box)return
+ const r=box.getBoundingClientRect()
+ if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)box.close()}
+const videoPage=path==='/ai/video'
+const medium=videoPage?'video':'image'
+const providerNames={youart:'YouArt',openai:'OpenAI',custom:'Custom API'}
+const presets={
+ youart:{
+  image:{GptImage2Generate:'GPT Image 2',NanoBanana3Generate:'Nano Banana 3',NanoBanana21Generate:'Nano Banana 2.1'},
+  video:{SeedancePro25VideoGenerate:'Seedance 2.5',KlingV30VideoGenerate:'Kling 3.0',Veo31VideoGenerate:'Veo 3.1'}
+ },
+ openai:{image:{'gpt-image-1':'gpt-image-1','gpt-image-1.5':'gpt-image-1.5','gpt-image-1-mini':'gpt-image-1-mini'}},
+ custom:{image:{}}
 }
-function updateImageModelLabel(value){
- if(path!=='/ai/image')return
- const button=q('main [data-kind=model],main button[aria-label=Model]')
- if(!button)return
- const label=all('span',button).find(n=>!n.children.length&&text(n))
- if(label)label.textContent=value
+const tab=sessionStorage
+const providerFor=type=>type==='video'?'youart':tab.getItem('image_provider')||(tab.openai_key?'openai':'youart')
+const modelFor=(p,type)=>tab.getItem(p+'_'+type+'_model')||(p==='openai'&&tab.openai_model)||Object.keys(presets[p][type]||{})[0]||''
+const nameFor=(p,type,id)=>Object.hasOwn(presets[p][type],id)?presets[p][type][id]:id
+const pendingName=()=> 'pending_youart_'+medium
+const modelKey=(p,type)=>p+'_'+type+'_model'
+function clearPending(){
+ for(const type of ['image','video'])tab.removeItem('pending_youart_'+type)
 }
-function showApiSettings() {
- dialog('API settings','Use your OpenAI API key and an image model your account can access. Usage is billed by your provider. The key stays in this browser tab and is sent to OpenAI through this site when you generate.')
+const keyFor=p=>tab.getItem(p+'_key')||''
+const choose=(value,label)=>new Option(label,value)
+let composer,modelButton,ratioButton,durationButton,submitButton,editor,busy=false
+function showApiSettings(wanted=providerFor(medium)) {
+ dialog('API settings')
  const form=node('form','api-settings')
  form.method='dialog'
- const keyLabel=node('label','','OpenAI API key')
- const key=node('input');key.type='password';key.autocomplete='off';key.placeholder='sk-…';key.value=sessionStorage.getItem('openai_key')||''
- keyLabel.append(key)
- const modelLabel=node('label','','Image model ID')
- const model=node('input');model.placeholder='gpt-image-1';model.value=sessionStorage.getItem('openai_model')||'gpt-image-1'
- modelLabel.append(model)
- const status=node('p','api-status')
- const actions=node('div','api-actions')
- const save=node('button','','Save for this tab');save.type='submit'
- const clear=node('button','','Remove key');clear.type='button';clear.onclick=()=>{sessionStorage.removeItem('openai_key');key.value='';status.textContent='Key removed.'}
- actions.append(save,clear);form.append(keyLabel,modelLabel,status,actions);box.append(form)
- form.onsubmit=e=>{e.preventDefault();e.stopPropagation();if(!/^sk-[A-Za-z0-9_-]{12,297}$/.test(key.value.trim())||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(model.value.trim())){status.textContent='Enter an OpenAI API key and a valid model ID.';return}sessionStorage.setItem('openai_key',key.value.trim());sessionStorage.setItem('openai_model',model.value.trim());updateImageModelLabel(model.value.trim());box.close()}
+ const field=(name,tag='input')=>{
+  const wrap=node('label'),title=node('span','',name),input=node(tag)
+  wrap.append(title,input);form.append(wrap)
+  return input
+ }
+ const select=field('Provider','select')
+ for(const p of videoPage?['youart']:Object.keys(providerNames))select.add(choose(p,providerNames[p]))
+ select.value=wanted
+ const note=node('p','api-hint')
+ form.append(note)
+ const endpoint=field('Image generation endpoint')
+ endpoint.type='url';endpoint.placeholder='https://example.com/v1/images/generations'
+ const key=field('API key')
+ key.type='password';key.autocomplete='off';key.spellcheck=false
+ const imageModel=field('Image model ID'),videoModel=field('Video model ID')
+ const status=node('div','api-status')
+ status.setAttribute('role','status')
+ const actions=node('div','api-actions'),save=node('button','','Save for this tab'),clear=node('button','','Remove key')
+ save.type='submit';clear.type='button'
+ actions.append(clear,save)
+ const details=node('small','','Keys are stored in this tab. Your provider may charge for generations.')
+ form.append(status,details,actions)
+ box.append(form)
+ function display(){
+  const p=select.value
+  key.previousSibling.textContent=providerNames[p]+' API key'
+  key.placeholder=p==='youart'?'ya_live_…':p==='openai'?'sk-…':'Bearer token'
+  key.value=keyFor(p);clear.disabled=!key.value
+  note.textContent=p==='custom'?'OpenAI-compatible images only. Your browser sends this key directly to the HTTPS endpoint you choose. It must allow CORS and return base64 images.':
+   'This independent app forwards your key through Cloudflare to '+providerNames[p]+(p==='youart'?' for images and video. Enable generations:read and generations:write.':' for images. Video uses YouArt.')
+  endpoint.parentNode.hidden=endpoint.disabled=p!=='custom'
+  endpoint.value=tab.api_custom_endpoint||''
+  imageModel.value=modelFor(p,'image')
+  imageModel.placeholder='Provider model ID'
+  videoModel.parentNode.hidden=videoModel.disabled=p!=='youart'
+  videoModel.value=modelFor(p,'video')
+  status.textContent=''
+ }
+ select.onchange=display
+ endpoint.oninput=()=>{if(endpoint.value!==tab.api_custom_endpoint){key.value='';status.textContent='Enter a key for this endpoint.'}}
+ clear.onclick=()=>{
+  const p=select.value
+  tab.removeItem(p+'_key')
+  if(p==='youart')clearPending()
+  refreshControls()
+  key.value='';clear.disabled=true;status.textContent=providerNames[p]+' key removed.'
+ }
+ form.onsubmit=e=>{
+  e.preventDefault();e.stopPropagation()
+  const p=select.value,k=key.value.trim(),im=imageModel.value.trim(),vm=videoModel.value.trim()
+  const valid=p==='youart'?/^ya_[a-zA-Z0-9_.-]{12,400}$/:p==='openai'?/^sk-[a-zA-Z0-9_-]{12,297}$/:/^[!-~]{1,1024}$/
+  if(!valid.test(k)){status.textContent='Check the '+providerNames[p]+' key.';return}
+  const idPattern=p==='custom'?/^[a-zA-Z0-9._:\/-]{1,180}$/:/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/
+  if(!idPattern.test(im)||(p==='youart'&&!idPattern.test(vm))){status.textContent='Enter a model ID for each visible field.';return}
+  if(p==='custom'){
+   let url
+   try{url=new URL(endpoint.value.trim())}catch{}
+   if(!url||url.protocol!=='https:'||url.username||url.password||url.hash){status.textContent='Enter the complete HTTPS endpoint.';return}
+   tab.api_custom_endpoint=url.href
+  }
+  if(p==='youart'&&k!==keyFor(p))clearPending()
+  tab.setItem(p+'_key',k)
+  tab.setItem(modelKey(p,'image'),im)
+  if(p==='youart')tab.setItem(modelKey(p,'video'),vm)
+  if(!videoPage)tab.image_provider=p
+  refreshControls()
+  box.close()
+ }
+ display()
+}
+function refreshControls(){
+ if(!composer)return
+ const p=providerFor(medium),m=modelFor(p,medium)
+ modelButton.textContent=nameFor(p,medium,m)
+ modelButton.title=providerNames[p]+' · '+m
+ const videoOptions=videoPage&&['SeedancePro25VideoGenerate','KlingV30VideoGenerate'].includes(m)
+ durationButton.hidden=!videoOptions
+ ratioButton.hidden=videoPage?!videoOptions:p==='youart'&&!Object.hasOwn(presets.youart.image,m)
+ const ratios=videoPage?['16:9','9:16','1:1']:p==='youart'?['1:1','4:3','3:4','16:9','9:16']:['1:1','3:2','2:3']
+ ratioButton.optionsList=ratios
+ if(!ratios.includes(text(ratioButton)))ratioButton.textContent=ratios[0]
+ submitButton.textContent=busy?'Working…':p==='youart'&&tab.getItem(pendingName())?'Resume':'Generate'
+ submitButton.disabled=busy
+}
+function selectModel(){
+ const p=providerFor(medium),choices=presets[p][medium]
+ const names=Object.assign(Object.create(null),Object.fromEntries(Object.entries(choices).map(([k,v])=>[v,k])))
+ const current=modelFor(p,medium)
+ names[nameFor(p,medium,current)]=current
+ simpleChoices(modelButton,[...Object.keys(names),'API settings…'],v=>{
+  if(v==='API settings…')return showApiSettings()
+  tab.setItem(modelKey(p,medium),names[v]);refreshControls()
+ })
+}
+function mountEditor(){
+ if(!videoPage&&path!=='/ai/image')return
+ const original=q('main [contenteditable=true],main textarea')?.closest('form')
+ if(!original)return
+ const mobile=!!root.dataset.mobileView
+ composer=node('form','mini-composer'+(videoPage&&!mobile?' mini-video':''))
+ composer.setAttribute('aria-label','Create '+medium)
+ editor=node('textarea')
+ editor.placeholder=videoPage?'Describe the video you want to create':'Describe the image you want to create'
+ editor.setAttribute('aria-label','Prompt')
+ editor.maxLength=2000;editor.rows=1
+ const row=node('div','mini-row')
+ function chip(label,value,run){
+  const b=node('button','mini-chip',value)
+  b.type='button';b.setAttribute('aria-label',label)
+  b.onclick=e=>{e.stopPropagation();run(b)}
+  row.append(b);return b
+ }
+ modelButton=chip('Model','',selectModel)
+ modelButton.dataset.kind='model'
+ ratioButton=chip('Aspect ratio','',b=>simpleChoices(b,b.optionsList,v=>b.textContent=v))
+ durationButton=chip('Duration','5s',b=>simpleChoices(b,['4s','5s','6s','8s','10s'],v=>b.textContent=v))
+ submitButton=node('button','mini-generate','Generate')
+ submitButton.type='submit';submitButton.onclick=e=>e.stopPropagation()
+ row.append(submitButton)
+ composer.append(editor,row)
+ composer.onsubmit=e=>{e.preventDefault();e.stopPropagation();generateMedia()}
+ editor.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();composer.requestSubmit()}}
+ editor.oninput=()=>{editor.style.height='auto';editor.style.height=Math.min(108,editor.scrollHeight)+'px'}
+ if(draft){editor.value=draft;editor.oninput()}
+ if(!videoPage&&!mobile){
+  const frame=original.closest('[data-slot=composer-frame]')
+  if(frame)frame.replaceChildren(composer)
+  else original.replaceWith(composer)
+ }else original.replaceWith(composer)
+ refreshControls()
+}
+async function providerCall(path,key,data){
+ const res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},redirect:'error',body:JSON.stringify(data)})
+ const result=await res.json()
+ if(!res.ok){const error=new Error(result.error||'Provider request failed.');error.status=res.status;throw error}
+ return result
+}
+function customCall(data){
+ return new Promise((resolve,reject)=>{
+  const worker=new Worker('/custom-api.js')
+  worker.onmessage=({data})=>{worker.terminate();data.error?reject(new Error(data.error)):resolve(data)}
+  worker.onerror=()=>{worker.terminate();reject(new Error('Could not start a custom API request.'))}
+  worker.postMessage(data)
+ })
+}
+async function runYouArt(key,params){
+ const storeName=pendingName()
+ const pending=JSON.parse(tab.getItem(storeName)||'null')||{...params,idempotencyKey:crypto.randomUUID(),started:Date.now()}
+ if(!pending.id){
+  if(Date.now()-pending.started>=86400000)throw new Error('The retry window has expired. Check your YouArt history before starting again.')
+  tab.setItem(storeName,JSON.stringify(pending))
+  try{
+   const job=await providerCall('youart',key,{...pending,action:'submit'})
+   pending.id=job.id
+   tab.setItem(storeName,JSON.stringify({id:pending.id,model:pending.model}))
+  }catch(error){
+   if([400,401,402,403,404,429].includes(error.status))tab.removeItem(storeName)
+   throw error
+  }
+ }
+ const deadline=Date.now()+300000
+ while(Date.now()<deadline&&box.open&&q('.job-progress',box)){
+  const job=await providerCall('youart',key,{action:'status',id:pending.id})
+  if(job.status==='succeeded'){
+   if(!job.url){
+    tab.removeItem(storeName)
+    throw new Error('Check YouArt for job '+pending.id+'. It returned no supported media link.')
+   }
+   if(!box.open||!q('.job-progress',box))return
+   const file=await fetch('/api/youart-media',{method:'POST',body:job.url,redirect:'error'}).catch(()=>null)
+   const blob=file?.ok?await file.blob().catch(()=>null):null
+   if(!box.open||!q('.job-progress',box))return
+   tab.removeItem(storeName)
+   return {blob,model:pending.model,original:job.url}
+  }
+  if(['failed','canceled','cancelled'].includes(job.status)){
+   tab.removeItem(storeName)
+   throw new Error('YouArt marked the job as '+job.status+'.')
+  }
+  const message=q('.job-progress',box)
+  if(!message)break
+  message.textContent=(job.status==='queued'?'Queued':'Processing')+' · '+nameFor('youart',medium,pending.model)
+  await new Promise(done=>setTimeout(done,3500))
+ }
+ if(box.open&&q('.job-progress',box))throw new Error('The job is still running. Use Resume to check its progress.')
+}
+async function generateMedia(){
+ if(busy)return
+ closeChoices()
+ const p=providerFor(medium),key=keyFor(p),model=modelFor(p,medium),prompt=editor.value.trim()
+ if(!key||!model)return showApiSettings()
+ const pending=p==='youart'&&tab.getItem(pendingName())
+ if(!prompt&&!pending){editor.focus();return}
+ const ratio=text(ratioButton),duration=text(durationButton).slice(0,-1)
+ const size={'3:2':'1536x1024','2:3':'1024x1536'}[ratio]||'1024x1024'
+ busy=true;refreshControls()
+ dialog(pending?'Checking YouArt job':'Generating '+medium,providerNames[p]+' · '+nameFor(p,medium,model))
+ q('p',box).className='job-progress'
+ try{
+  const result=p==='youart'?await runYouArt(key,{model,prompt,ratio,duration}):p==='openai'?await providerCall('generate',key,{model,prompt,size}):await customCall({key,model,prompt,size,endpoint:tab.api_custom_endpoint})
+  if(!result)return
+  const media=node(videoPage?'video':'img')
+  if(videoPage){media.controls=true;media.playsInline=true}
+  else media.alt='Generated image'
+  if(result.original&&!result.blob){
+   dialog('Generation complete','Preview unavailable. Open your result directly.',result.original,'Open result on YouArt')
+   return
+  }
+  media.src=result.blob?URL.createObjectURL(result.blob):'data:image/png;base64,'+result.image
+  dialog('Your generated '+medium,nameFor(p,medium,result.model||model),null,null,media)
+  const link=node('a','','Download '+medium)
+  const ext=result.blob?.type.split('/')[1]||'png'
+  link.href=media.src;link.download='generated-'+medium+'.'+(ext==='quicktime'?'mov':ext)
+  box.append(link)
+  if(result.original)media.onerror=()=>{
+   media.remove()
+   box.insertBefore(node('p','','Your browser cannot preview this format. You can still download it.'),link)
+  }
+ }catch(error){
+  dialog('Generation unavailable',error.message)
+  if(p==='youart'&&tab.getItem(pendingName())){
+   const remove=node('button','mini-chip','Forget pending job')
+   remove.onclick=()=>{tab.removeItem(pendingName());refreshControls();box.close()}
+   box.append(node('small','','Forgetting a job does not cancel it on YouArt. '),remove)
+  }
+ }finally{busy=false;refreshControls()}
 }
 for(const button of all('button')) if(text(button)==='Get started'){
  button.textContent='API key';button.setAttribute('aria-label','API key settings');button.onclick=e=>{e.preventDefault();e.stopPropagation();showApiSettings()}
 }
 function removeAccountAndBilling() {
  q('#header-promotion')?.remove()
+ root.removeAttribute('data-header-promotion')
+ for(const badge of all('.q-badge'))if(/70%\s*off/i.test(text(badge)))badge.remove()
+ for(const gift of all('button[aria-label="Pop the gifts"]'))gift.remove()
  for(const element of all('a[href],button')) {
   const label=text(element).replace(/\s+/g,' ').trim()
   const url=element.getAttribute('href')||''
   if(/^\/(?:auth|pricing)(?:[/?#]|$)/.test(url)||/^(?:get started|log ?in|sign (?:in|up)|pricing|subscribe|get (?:basic|plus|ultra|christmas)|get up to 70% off)$/i.test(label))element.remove()
  }
- for(const e of all('h3')) if(/christmas sale/i.test(text(e))) e.parentElement?.parentElement?.parentElement?.parentElement?.remove()
+ for(const promo of all('[data-mod=promo]')){
+  const features=q('[data-mod=features]',promo.parentNode)
+  if(features){
+   features.parentNode.classList.add('shortcut-grid')
+   promo.remove()
+  }
+ }
 }
 removeAccountAndBilling()
 function official(url=route,title='Continue on Higgsfield'){
@@ -384,6 +609,7 @@ const destinations={'Claude':'/mcp?tab=claude','ChatGPT':'/mcp?tab=chatgpt','Cla
 document.addEventListener('submit',e=>{e.preventDefault();official()})
 document.addEventListener('click',async e=>{
  const link=e.target.closest('a[href]')
+ if(link?.hasAttribute('download'))return
  if(link){
   const href=link.getAttribute('href')
   if(href==='/explore'){e.preventDefault();return go('/')}
@@ -410,11 +636,9 @@ document.addEventListener('click',async e=>{
  }
  if(label==='Close pricing'||label==='Close Create Audio')return go('/')
  if(label==='Change language')return simpleChoices(b,['English','Español','日本語','한국어','Deutsch','简体中文'],v=>{if(v!=='English')official('/'+({Español:'es','日本語':'ja','한국어':'ko',Deutsch:'de','简体中文':'zh'}[v]))})
- if(label==='Close promotion')return hidePromo()
  if(label==='Pop the gifts'){b.animate([{transform:'translateY(0)'},{transform:'translateY(-20px) rotate(-5deg)'},{transform:'translateY(0)'}],{duration:480});return}
  if(b.closest('#header-promotion')||/Get up to|Get your discount|Get a discount/.test(value))return go('/pricing')
  if(b.closest('#header')&&value==='More')return showSearch()
- if((/^Generate/i.test(value)||label==='Generate'||label==='Send message')&&path==='/ai/image')return generateImage()
  if(/^(Generate|Start creating)/i.test(value)||label==='Generate'||label==='Send message')return dialog('Generation unavailable','This feature is not connected yet.')
  if(label==='Close'){(b.closest('[role=dialog]')||b.parentElement).remove();return}
  if(label==='Like'){
@@ -430,7 +654,6 @@ document.addEventListener('click',async e=>{
  }
  if(label==='Increment'||label==='Decrement'||/generations$|batch size$/i.test(label))return step(b,/Increment|More|Increase/.test(label))
  if(['References','Add references','Add reference'].includes(label)||/Upload media|Upload image/.test(value))return references(b)
- if((b.dataset.kind==='model'||label==='Model')&&path==='/ai/image')return simpleChoices(b,['gpt-image-1','gpt-image-1.5','gpt-image-1-mini','Enter another model ID'],v=>{if(v==='Enter another model ID')return showApiSettings();sessionStorage.setItem('openai_model',v);updateImageModelLabel(v)})
  if(label==='Model'&&path.startsWith('/ai/video'))return options(b,'vmodel')
  const kind={'Aspect ratio':'iratio',Ratio:'ratio',Quality:path==='/ai/image'?'ires':'res'}[label]
  if(kind)return options(b,kind)
@@ -469,9 +692,13 @@ function applyModelQuery(){
  const names={'nano-banana-3':'Nano Banana 3','nano-banana-2-1':'Nano Banana 2.1','soul-v2':'Higgsfield Soul 2.0','soul-cinematic':'Higgsfield Soul Cinema','muse_image_2_0':'Muse Image 2.0','seedance-2-6':'Seedance 2.6','seedance_2_5':'Seedance 2.5','genkai':'Genkai','genjutsu':'Genjutsu','muse_video_2_0':'Muse Video 2','kling_4_5_preview':'Kling 4.5','happy-wan':'Happy Wan','happy_wan':'Happy Wan','flux_3_1_video':'FLUX 3.1 Video','seed_audio_1_5':'Seed Audio 1.5','seed_audio':'Seed Audio 1.0','elevenlabs_v4':'Eleven v4','elevenlabs_v4_turbo':'Eleven v4 Turbo','qwen_audio':'Qwen Audio 3.0','minimax':'MiniMax Speech 2.8 HD','seed_speech':'Seed Speech'}
  const next=names[params.get('model')||params.get('audioModel')]
  if(!next)return
+ if((path==='/ai/image'||videoPage)&&providerFor(medium)==='youart'){
+  const entry=Object.entries(presets.youart[medium]).find(([,name])=>name===next)
+  if(entry)tab.setItem(modelKey('youart',medium),entry[0])
+ }
  for(const el of all('main span,main div,main h2,main h3')){
   if(!el.children.length&&['Seedance 2.5','Nano Banana 3','GPT Image 2','Seed Audio 1.0'].includes(text(el)))el.textContent=next
  }
 }
 applyModelQuery()
-updateImageModelLabel(sessionStorage.getItem('openai_model')||'gpt-image-1')
+mountEditor()

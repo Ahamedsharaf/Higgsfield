@@ -6,7 +6,7 @@ This project recreates public views from [higgsfield.ai](https://higgsfield.ai/)
 
 Use Node.js 22 or newer. In this folder, run `npm run dev` and visit [localhost:3000](http://localhost:3000). The server requires no package installation. To use a different port, run `npm run dev -- --port 4173`. For a loopback-only server, add `--host 127.0.0.1` after the port.
 
-Open the homepage, hover over the Image or Video menu, press Ctrl+K or Cmd+K to search, or try the launch carousel. Visit `/ai/image` and `/ai/video` to test prompt entry and selected controls. Open `/pricing` to switch between annual and monthly plans.
+Open the homepage, hover over the Image or Video menu, press Ctrl+K or Cmd+K to search, or try the launch carousel. Visit `/ai/image` and `/ai/video` to test prompt entry and selected controls.
 
 ## Project files
 
@@ -25,14 +25,18 @@ For the Cloudflare static asset dry run, install the pinned development tools wi
 
 ## Boundaries
 
-This is an independent, static interface recreation. It has no account database, authentication, billing, video generation, publishing, live feed or persistent project storage. Image generation requires your own OpenAI API key and a deployed Pages Function. Some settings change their display locally. Some links open external websites. Local reference file previews stay in the browser.
+This is an independent, static interface recreation. It has no account database, authentication, billing, publishing, live feed or persistent project storage. Generation requires your own provider account and API key. Some settings change their display locally. Some links open external websites. Local reference file previews stay in the browser.
 
 Availability varies across secondary pages, languages, devices and controls. Media may appear as a poster or be missing if the public source was unavailable. No rights to third-party branding, imagery, text, fonts or videos are granted with this preview. Obtain the necessary rights before publishing or distributing it.
 
-## API key and image generation
+## Image and video generation
 
-Open **API key** in the header and enter an OpenAI API key plus an accessible image model ID. The key remains in the current browser tab's session storage. When you generate an image, the browser sends the key and prompt to this site's same-origin Pages Function, which forwards them to OpenAI over HTTPS. The provider may charge for requests. The key is removed when the browser tab closes and can be removed earlier in API settings. Avoid using the feature on shared or untrusted devices.
+Open **API key** on the homepage or in the image editor. Choose a provider, enter its key and model ID, then choose **Save for this tab**. The video editor uses YouArt. The model dropdown also links to these settings. Generate using a text prompt and the Generate button or Ctrl/Cmd + Enter.
 
-The image endpoint accepts text prompts. Model availability depends on the OpenAI account. Other providers, video, audio and editing require separate integrations. Model and feature names shown elsewhere on the interface are snapshots and do not imply provider availability. Image generation has been tested using a mocked provider response, not a paid live request.
+- **YouArt** supports images and video. Use a [YouArt API key](https://youart.ai/api/quickstart) with `generations:read` and `generations:write`. The app submits a job, checks its status and previews supported files hosted by YouArt. Closing the progress window does not cancel a job. Use Resume in the same tab to check the result. If you lose the tab, check your provider history before submitting again.
+- **OpenAI** supports the images generation endpoint with compatible models that return base64 images.
+- **Custom API** supports OpenAI-compatible image endpoints. Enter a full HTTPS URL, a bearer token and an image model ID. The endpoint must permit browser CORS requests with Authorization and Content-Type headers and return `data[0].b64_json`. A browser worker sends your key directly to the selected endpoint. Only use a trusted provider.
 
-Pages Functions require Git-connected Cloudflare Pages builds. Static preview using `npm run dev` cannot run the API endpoint.
+Keys are stored separately in session storage. Use **Remove key** to clear the selected key. Avoid shared browsers. YouArt and OpenAI keys and prompts pass through this app's Cloudflare Pages Functions to the selected provider. Provider fees, supported model IDs, options and quotas depend on your account. Custom YouArt model IDs receive only a prompt unless this app maps additional parameters for them. The catalog includes static examples. Audio, media editing and other secondary tools are not connected to generation.
+
+The Pages project builds `main` using `npm run build` and publishes `dist`. Local `npm run dev` serves static files only. Use Cloudflare Pages Functions for the YouArt and OpenAI routes. Automated provider tests use mock responses and do not incur generation charges.

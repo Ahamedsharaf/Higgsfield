@@ -6,7 +6,7 @@
     "dev": "node server.mjs",
     "build": "node build.mjs",
     "check:cloudflare": "npm run build && cf deploy dist --dry-run",
-    "test": "node test.mjs && node test-generation.mjs"
+    "test": "node test.mjs && node test-generation.mjs && node test-youart.mjs"
   },
   "devDependencies": {
     "cf": "1.4.0"
