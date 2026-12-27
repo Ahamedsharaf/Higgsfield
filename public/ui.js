@@ -1528,12 +1528,26 @@ function refreshPrice(){
 }
 function mountVideoExtras(){
  const wrap=node('div','video-extras')
+ composer.classList.add('studio-generation-form')
+ const parts=[...composer.children]
+ // Insert settings inside the existing scrollable body, never after the Generate footer.
+ const scroll=parts.find(e=>e.contains(editor)&&!e.contains(submitButton))||composer
+ const footer=parts.find(e=>e.contains(submitButton)&&!e.contains(editor))
+ if(scroll!==composer){scroll.classList.add('studio-controls-body');if(videoPage)scroll.classList.add('studio-video-scroll')}
+ if(footer){footer.classList.add('studio-generate-footer');if(videoPage)for(const button of all('button',footer))if(text(button)==='Try via MCP')button.classList.add('schema-hidden')}
+ if(videoPage){
+  const hero=all('fieldset',scroll).find(el=>el.querySelector('p.truncate'))
+  if(hero)hero.classList.add('studio-compact-cover')
+ }
+ const mount=element=>{if(scroll===composer&&footer)composer.insertBefore(element,footer);else scroll.append(element)}
  videoConfigBox=node('section','video-schema');videoConfigBox.ariaLabel='Model-specific video settings'
- composer.append(videoConfigBox)
+ const refTools=node('div','studio-reference-tools')
+
  videoReferenceInfo=node('small','schema-reference-info','Select a model to check its reference types.')
- const addRefs=node('button','studio-template','Add references');addRefs.type='button';addRefs.onclick=e=>{e.stopPropagation();references(addRefs)};if(audioPage)wrap.append(addRefs);
+ const addRefs=node('button','studio-template','Add references');addRefs.type='button';addRefs.onclick=e=>{e.stopPropagation();references(addRefs)};if(audioPage)refTools.append(addRefs);
  videoUploadButton=node('button','studio-template','Upload references');videoUploadButton.type='button';videoUploadButton.onclick=async e=>{e.preventDefault();e.stopPropagation();const key=keyFor('youart');if(!key)return showApiSettings('youart');try{const plan=referencePlan(modelId(),(editor.value??editor.innerText));videoUploadButton.disabled=true;videoUploadButton.textContent='Uploading…';await uploadInputs(key,plan);videoUploadButton.textContent='References ready'}catch(err){dialog('Reference upload',err.message)}finally{renderReferenceControls()}}
- composer.append(videoReferenceInfo,node('small','schema-reference-info','Upload references sends original files to your connected YouArt account. Generate uses uploaded originals and may charge your provider wallet.'))
+ videoReferenceInfo.title='Supported inputs depend on the selected model. Upload sends originals to your provider.'
+ mount(videoReferenceInfo)
  videoPrice=node('span','video-price','Cost: loading provider rates')
  const badge=node('span','video-price-note','USD · estimate')
  const templates=node('button','studio-template','Templates')
@@ -1543,8 +1557,11 @@ function mountVideoExtras(){
   if(editor.tagName==='TEXTAREA')editor.value=prompts[v];else editor.textContent=prompts[v]
   editor.dispatchEvent(new Event('input',{bubbles:true}));editor.focus()
  })}
- if(videoPage)wrap.append(templates);wrap.append(videoUploadButton,videoPrice,badge)
- composer.append(wrap);renderVideoConfig(true);refreshPrice()
+ if(videoPage)refTools.append(templates)
+ refTools.append(videoUploadButton);mount(refTools);mount(videoConfigBox)
+ wrap.append(videoPrice,badge)
+ if(footer)footer.prepend(wrap);else composer.append(wrap)
+ renderVideoConfig(true);refreshPrice()
 }
 function applyModelQuery(){
  const params=new URLSearchParams(location.search||route.split('?')[1])

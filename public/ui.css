@@ -170,3 +170,44 @@ html:is(:root,#app#app#app#app){
 .api-request-preview{width:min(80vw,700px);height:340px;max-height:60vh;box-sizing:border-box;background:#111215;color:#e0e4e8;border:1px solid #47494f;border-radius:8px;padding:12px;font:12px/1.5 monospace;white-space:pre}.ref-switch{margin-left:6px;margin-top:4px;font-size:11px}
 
 .api-settings .remember-key{display:flex;align-items:center;gap:9px;cursor:pointer}.api-settings .remember-key input{width:17px;height:17px;flex:none;accent-color:#d4ff00;padding:0}.card-tools{flex-wrap:wrap}.card-tools .download-result{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;background:#d4ff00;color:#151515;border-radius:8px;font-weight:650;text-decoration:none;cursor:pointer}.card-tools .download-result[aria-busy=true]{opacity:.65;cursor:wait}.card-tools .download-error{color:#ffbdad;flex-basis:100%;padding:0;font-size:11px}.extra-output{border-top:1px solid #ffffff15}
+
+/* Keep the main editor on screen and scroll only the controls, never the action footer.
+   Match the captured theme's high-specificity reset for these new controls. */
+html:is(:root,#app#app#app#app) {
+ .studio-generation-form .studio-controls-body{min-height:0!important;min-width:0!important;gap:9px!important;mask-image:none!important}
+ .studio-generation-form .studio-video-scroll{flex:1 1 0%!important;overflow-y:auto!important;overflow-x:hidden!important;padding:0 12px 10px!important;scrollbar-width:thin!important}
+ .studio-video-scroll>div:first-child{position:relative!important;top:auto!important}
+ .studio-compact-cover>div{height:88px!important;min-height:0!important}
+ .studio-generation-form .studio-media-dropzone{height:92px!important;min-height:92px!important;padding:8px!important;gap:5px!important}
+ .studio-generation-form [data-video-prompt-box] .studio-prompt-scroll{min-height:96px!important;max-height:190px!important;mask-image:none!important;overflow-y:auto!important}
+ .studio-generation-form .studio-settings-card{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ .studio-generation-form .studio-generate-footer{flex-shrink:0!important;min-width:0!important;gap:7px!important;padding:8px 12px 12px!important;background:#141416!important;border-top:1px solid #ffffff13!important}
+ .studio-generation-form .video-schema{border:1px solid #ffffff18;border-radius:12px;background:#19191c;color:#eee;padding:10px!important;margin:0!important;box-sizing:border-box;min-width:0;flex:none}
+ .studio-generation-form .schema-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px!important;font-size:12px;font-weight:600}
+ .studio-generation-form .schema-head small{font-size:10px;color:#9a9aa2;font-weight:400}
+ .studio-generation-form .schema-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .studio-generation-form .schema-field{display:flex;flex-direction:column;gap:4px;color:#bbbcc3;font-size:11px;min-width:0}
+ .studio-generation-form .schema-field :is(select,input,textarea),.studio-generation-form .ref-role{width:100%;min-width:0;min-height:31px;padding:6px 8px!important;border:1px solid #ffffff20;border-radius:7px;background:#27272b;color:#f4f4f4;font-size:12px;line-height:1.35;box-sizing:border-box;color-scheme:dark}
+ .studio-generation-form .schema-field select{appearance:auto}
+ .studio-generation-form .schema-advanced{margin-top:6px!important}
+ .studio-generation-form .schema-advanced summary{padding:5px 0!important;cursor:pointer;font-size:11px;color:#d4ff00}
+ .studio-generation-form .schema-advanced .schema-grid{margin-top:6px!important}
+ .studio-generation-form .schema-reference-info{display:block;color:#aaaab1;font-size:11px;line-height:1.45;margin:0!important;padding:0 2px!important}
+ .studio-generation-form .studio-reference-tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0}
+ .studio-generation-form .studio-template{background:#ffffff09;border:1px solid #ffffff20;border-radius:7px;padding:7px 9px!important;font-size:11px;color:#ddd;cursor:pointer;line-height:1.25}
+ .studio-generation-form .studio-template:disabled{opacity:.4;cursor:default}
+ .studio-generation-form .video-schema>.studio-template{margin-top:8px!important}
+ .studio-generation-form .video-extras{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;padding:0!important;color:#aaa;border:0!important}
+ .studio-generation-form .video-price{margin:0!important;color:#e1ff87;font-size:12px;font-weight:650;white-space:normal}
+ .studio-generation-form .video-price-note{color:#9b9ba1;font-size:10px}
+ .studio-generation-form .ref-tray .preview-file :is(img,video){width:62px;height:62px;object-fit:contain;filter:none!important}
+ .studio-generation-form .ref-tray .ref-meta{max-width:130px}
+ .api-settings .remember-key{display:flex;align-items:center;gap:9px}
+ .api-settings .remember-key input{width:17px!important;height:17px!important;padding:0!important;accent-color:#d4ff00;flex:none}
+ .generation-card .card-tools .download-result{background:#d4ff00;color:#151515;border-radius:8px;padding:8px 12px!important;font-weight:650}
+}
+@media(max-width:767px){
+ html:is(:root,#app#app#app#app) .studio-generation-form .studio-video-scroll{padding:0 8px 10px!important}
+ html:is(:root,#app#app#app#app) .studio-generation-form .studio-compact-cover>div{height:72px!important}
+ html:is(:root,#app#app#app#app) .studio-generation-form .schema-field :is(select,input,textarea){font-size:16px}
+}
