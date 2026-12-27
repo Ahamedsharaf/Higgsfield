@@ -168,3 +168,5 @@ html:is(:root,#app#app#app#app){
 @media(max-width:767px){.schema-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.video-schema{margin:5px}.ref-tray .preview-file img,.ref-tray .preview-file video{width:54px;height:54px}}
 
 .api-request-preview{width:min(80vw,700px);height:340px;max-height:60vh;box-sizing:border-box;background:#111215;color:#e0e4e8;border:1px solid #47494f;border-radius:8px;padding:12px;font:12px/1.5 monospace;white-space:pre}.ref-switch{margin-left:6px;margin-top:4px;font-size:11px}
+
+.api-settings .remember-key{display:flex;align-items:center;gap:9px;cursor:pointer}.api-settings .remember-key input{width:17px;height:17px;flex:none;accent-color:#d4ff00;padding:0}.card-tools{flex-wrap:wrap}.card-tools .download-result{display:inline-flex;align-items:center;justify-content:center;padding:8px 12px;background:#d4ff00;color:#151515;border-radius:8px;font-weight:650;text-decoration:none;cursor:pointer}.card-tools .download-result[aria-busy=true]{opacity:.65;cursor:wait}.card-tools .download-error{color:#ffbdad;flex-basis:100%;padding:0;font-size:11px}.extra-output{border-top:1px solid #ffffff15}

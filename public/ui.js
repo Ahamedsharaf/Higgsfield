@@ -70,7 +70,30 @@ const presets={
  custom:{image:{},video:{},audio:{}}
 }
 const tab=sessionStorage
-const keyFor=p=>tab.getItem(p+'_key')||''
+// Only explicit connections are remembered on this browser. Never send storage to the server.
+const credentialName=p=>'studio.saved-credential.v1.'+p
+function savedCredential(p){
+ if(!Object.hasOwn(providerNames,p))return null
+ try{const saved=JSON.parse(localStorage.getItem(credentialName(p))||'null');return saved&&typeof saved.key==='string'&&saved.key?saved:null}catch{return null}
+}
+function keyFor(p){return Object.hasOwn(providerNames,p)?tab.getItem(p+'_key')||savedCredential(p)?.key||'':''}
+function customEndpoint(){return tab.getItem('custom_key')?tab.getItem('api_custom_endpoint')||'':savedCredential('custom')?.endpoint||tab.getItem('api_custom_endpoint')||''}
+function saveCredential(p,key,endpoint,remember){
+ const entry={key,...(p==='custom'?{endpoint}:{})}
+ if(remember){
+  try{localStorage.setItem(credentialName(p),JSON.stringify(entry));tab.removeItem(p+'_key');if(p==='custom')tab.removeItem('api_custom_endpoint');return true}catch{}
+ }
+ // If remembering was disabled or unavailable, remove the previous saved key.
+ try{localStorage.removeItem(credentialName(p))}catch{}
+ tab.setItem(p+'_key',key)
+ if(p==='custom')tab.setItem('api_custom_endpoint',endpoint)
+ return false
+}
+function removeCredential(p){
+ tab.removeItem(p+'_key')
+ try{localStorage.removeItem(credentialName(p))}catch{}
+ if(p==='custom')tab.removeItem('api_custom_endpoint')
+}
 const modelKey=(p,type)=>p+'_'+type+'_model'
 const pendingName=()=> 'pending_youart_'+medium
 const choose=(value,label)=>new Option(label,value)
@@ -135,7 +158,7 @@ function useModel(p,id,type=medium){
  tab.setItem(type+'_provider',p)
  if(type===medium){changedSettings.clear();refreshControls()}
 }
-async function studio(p,key,data,endpoint=tab.api_custom_endpoint){
+async function studio(p,key,data,endpoint=customEndpoint()){
  if(p==='custom')return customCall({...data,key,endpoint})
  return providerCall('studio',key,{...data,provider:p})
 }
@@ -163,21 +186,25 @@ function showApiSettings(wanted=providerFor(medium)){
  endpoint.type='url';endpoint.placeholder='https://example.com/v1'
  const key=field('API key')
  key.type='password';key.autocomplete='off';key.spellcheck=false
+ const rememberRow=node('label','remember-key'),remember=node('input')
+ remember.type='checkbox';remember.checked=true
+ rememberRow.append(remember,node('span','','Remember API key on this device'));form.append(rememberRow)
  const status=node('div','discovery-state'),summary=node('div','catalog-counts')
  status.setAttribute('role','status')
  const actions=node('div','api-actions'),save=node('button','','Connect'),clear=node('button','','Remove key')
  save.type='submit';clear.type='button';actions.append(clear,save)
- const help=node('small','','Keys stay in this tab. Generation may incur charges. Change models in the editor.')
+ const help=node('small','','Saved keys remain in this browser until removed. Use only on a trusted device; uncheck to keep the key in this tab only. Generation may incur charges.')
  form.append(status,summary,help,actions);box.append(form)
  let timer,version=0,list=null,inFlight
  function display(){
   clearTimeout(timer);version++;inFlight=null
   const p=select.value
   endpoint.parentNode.hidden=endpoint.disabled=p!=='custom'
-  endpoint.value=tab.api_custom_endpoint||''
+  endpoint.value=customEndpoint()
   key.previousSibling.textContent=providerNames[p]+' API key'
   key.placeholder=p==='youart'?'ya_live_…':p==='openai'?'sk-…':'Bearer token'
-  key.value=keyFor(p);clear.disabled=!key.value
+  key.value=keyFor(p);clear.disabled=!key.value;remember.checked=!!savedCredential(p)||!tab.getItem(p+'_key')
+  if(tab.getItem(p+'_key')&&!savedCredential(p))remember.checked=true
   note.textContent=p==='custom'?'This independent app sends the key directly to your HTTPS provider. It must allow browser CORS.':
    'This independent app forwards the key through Cloudflare to '+providerNames[p]+'. '+(p==='youart'?'Enable models:read, generations:read and generations:write for images and video.':'Use an API key with model access. Speech uses the audio/speech endpoint.')
   status.textContent='Models load automatically when you enter a key.'
@@ -187,7 +214,7 @@ function showApiSettings(wanted=providerFor(medium)){
   list=rows
   summary.replaceChildren()
   if(rows)for(const t of types)summary.append(node('span','',rows.filter(r=>r.type===t).length+' '+t))
-  save.textContent=rows?'Save for this tab':'Connect'
+  save.textContent=rows?'Save key':'Connect'
   save.disabled=false
  }
  function valid(p,k){
@@ -221,7 +248,7 @@ function showApiSettings(wanted=providerFor(medium)){
  }
  clear.onclick=()=>{
   const p=select.value
-  tab.removeItem(p+'_key');tab.removeItem('catalog_'+p);catalogs[p]=null
+  removeCredential(p);tab.removeItem('catalog_'+p);catalogs[p]=null
   for(const t of types){tab.removeItem(modelKey(p,t));if(tab[t+'_provider']===p)tab.removeItem(t+'_provider')}
   if(p==='youart'){clearPending();modelDetails.clear()}
   if(p==='openai')tab.removeItem('openai_model')
@@ -237,14 +264,14 @@ function showApiSettings(wanted=providerFor(medium)){
   if(!list&&!fallback)await (inFlight||discover())
   if(!form.isConnected||p!==select.value||k!==key.value.trim()||url!==endpoint.value.trim())return
   if(!list&&!fallback)return
-  if(k!==keyFor(p)||p==='custom'&&url!==tab.api_custom_endpoint){
+  if(k!==keyFor(p)||p==='custom'&&url!==customEndpoint()){
    if(p==='youart'){clearPending();modelDetails.clear()}
    tab.removeItem('pending_video_'+p)
   }
-  if(p==='custom')tab.api_custom_endpoint=url
   if(p==='openai')tab.removeItem('openai_model')
-  tab.setItem(p+'_key',k);persistCatalog(p,list)
+  const remembered=saveCredential(p,k,url,remember.checked);persistCatalog(p,list)
   for(const type of types)if(rowsFor(p,type).length&&(type===medium||!keyFor(tab[type+'_provider'])))tab[type+'_provider']=p
+  if(remember.checked&&!remembered){status.textContent='Browser storage is unavailable. Key saved for this tab only.';refreshControls();return}
   box.close();refreshControls()
   if(composer&&!rowsFor(p,medium).length)selectModel(p)
  }
@@ -699,7 +726,52 @@ function pendingKey(p){
  return p==='youart'?pendingName():videoPage?'pending_video_'+p:null
 }
 let canvas,currentProgress
-function appendOtherOutputs(card,result){for(const [i,url] of (result.urls||[]).entries()){if(url===result.original)continue;const link=node('a','job-action','Open output '+(i+1));link.href=url;link.target='_blank';link.rel='noreferrer noopener';card.append(link)}}
+const mediaExtensions={'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','audio/mpeg':'mp3','audio/mp3':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg','audio/mp4':'m4a','audio/aac':'aac','audio/flac':'flac','audio/webm':'webm','image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/avif':'avif'}
+function downloadName(mime,fallback='bin',index=1){
+ const actual=mime?.split(';')[0].toLowerCase()||''
+ const kind=/^(video|audio|image)\//.test(actual)?actual.split('/')[0]:medium
+ const ext=mediaExtensions[actual]||(/^[a-z0-9]{1,8}$/i.test(fallback)?fallback:'bin')
+ return 'generated-'+kind+(index>1?'-'+index:'')+'.'+ext
+}
+function mediaDownload(url,label,index=1,blob=null,format='bin'){
+ const link=node('a','download-result',label)
+ if(blob||url.startsWith('data:')||url.startsWith('blob:')){
+  link.href=url;link.download=downloadName(blob?.type,format,index);return link
+ }
+ link.href=url;link.target='_blank';link.rel='noopener noreferrer'
+ link.onclick=async e=>{
+  e.preventDefault()
+  if(link.dataset.downloading)return
+  link.dataset.downloading='true';link.setAttribute('aria-busy','true');link.textContent='Downloading…'
+  try{
+   const response=await fetch('/api/youart-media',{method:'POST',body:url,redirect:'error'})
+   if(!response.ok)throw Error('Provider file unavailable')
+   const file=await response.blob()
+   if(!file.size)throw Error('Empty file')
+   const local=URL.createObjectURL(file),a=node('a')
+   a.href=local;a.download=downloadName(file.type,format,index);document.body.append(a);a.click();a.remove()
+   setTimeout(()=>URL.revokeObjectURL(local),60000)
+  }catch{
+   link.textContent='Retry download'
+   const status=node('small','download-error','Download unavailable. Use Open result to save directly from the provider.')
+   if(!link.parentElement?.querySelector('.download-error'))link.parentElement?.append(status)
+  }finally{
+   if(link.textContent==='Downloading…')link.textContent=label
+   delete link.dataset.downloading;link.removeAttribute('aria-busy')
+  }
+ }
+ return link
+}
+function resultOpen(url,label='Open result on YouArt'){
+ const link=node('a','job-action',label);link.href=url;link.target='_blank';link.rel='noreferrer noopener';return link
+}
+function appendOtherOutputs(card,result){
+ for(const [i,url] of (result.urls||[]).entries()){
+  if(url===result.original)continue
+  const row=node('div','card-tools extra-output')
+  row.append(mediaDownload(url,'Download output '+(i+1),i+1),resultOpen(url,'Open output '+(i+1)));card.append(row)
+ }
+}
 function canvasCard(prompt,ratio){
  if(!canvas){
   canvas=node('section','studio-canvas '+medium+'-canvas')
@@ -779,9 +851,10 @@ async function generateMedia(index=1,confirmed=false){
   if(videoPage||audioPage){media.controls=true;media.playsInline=true}
   else media.alt='Generated image'
   if(result.original&&!result.blob){
-   const original=node('a','','Open result on YouArt')
-   original.href=result.original;original.target='_blank';original.rel='noreferrer'
-   card.replaceChildren(original,node('p','',nameFor(p,medium,result.model||model)+(result.usd_cost!=null?' · Charged '+money(result.usd_cost):'')))
+   const tools=node('div','card-tools'),remove=node('button','','×')
+   remove.type='button';remove.ariaLabel='Remove result';remove.onclick=()=>card.remove()
+   tools.append(mediaDownload(result.original,'Download '+medium),resultOpen(result.original),remove)
+   card.replaceChildren(node('p','',nameFor(p,medium,result.model||model)+(result.usd_cost!=null?' · Charged '+money(result.usd_cost):'')),tools)
    appendOtherOutputs(card,result)
    return
   }
@@ -793,10 +866,8 @@ async function generateMedia(index=1,confirmed=false){
   remove.onclick=()=>{if(media.src.startsWith('blob:'))URL.revokeObjectURL(media.src);card.remove()}
   card.replaceChildren(media,tools)
   tools.append(node('span','',nameFor(p,medium,result.model||model)+(result.usd_cost!=null?' · Charged '+money(result.usd_cost):'')),remove)
-  const link=node('a','','Download '+medium)
-  const ext=result.blob?.type.split('/')[1]?.split(';')[0]||format
-  link.href=media.src;link.download='generated-'+medium+'.'+(ext==='quicktime'?'mov':ext==='mpeg'?'mp3':ext)
-  tools.insertBefore(link,remove)
+  const label=media.tagName.toLowerCase()==='video'?'video':medium
+  tools.insertBefore(mediaDownload(media.src,'Download '+label,1,result.blob,format),remove)
   appendOtherOutputs(card,result)
   if(index<count&&!pending){
    const next=node('button','job-action','Generate next ('+(index+1)+' of '+count+')')
