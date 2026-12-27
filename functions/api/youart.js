@@ -53,11 +53,11 @@ export async function onRequestPost({request}) {
     const ratio=data.ratio||'1:1'
     const sizes={'1:1':'square_hd','4:3':'landscape_4_3','3:4':'portrait_4_3','16:9':'landscape_16_9','9:16':'portrait_16_9'}
     if(!Object.hasOwn(sizes,ratio))return reply({error:'Invalid aspect ratio.'},400)
-    if(data.model==='GptImage2Generate')Object.assign(params,{image_size:sizes[ratio],output_format:'png',quality:'medium',num_images:1})
-    if(['NanoBanana3Generate','NanoBanana21Generate'].includes(data.model))Object.assign(params,{aspect_ratio:ratio,resolution:'1K',num_images:1})
+    if(data.model==='GptImage2Generate')Object.assign(params,{image_size:sizes[ratio],output_format:['png','jpeg','webp'].includes(data.format)?data.format:'png',quality:'medium',num_images:1})
+    if(['NanoBanana3Generate','NanoBanana21Generate'].includes(data.model))Object.assign(params,{aspect_ratio:ratio,resolution:['1K','2K','4K'].includes(data.resolution)?data.resolution:'1K',num_images:1})
     if(['SeedancePro25VideoGenerate','KlingV30VideoGenerate'].includes(data.model)){
       if(!['16:9','1:1','9:16'].includes(ratio)||!['4','5','6','8','10'].includes(data.duration))return reply({error:'Invalid video settings.'},400)
-      Object.assign(params,{mode:'create',duration:data.duration,aspect_ratio:ratio},data.model.startsWith('Kling')?{sound:false,quality:'standard'}:{resolution:'720p'})
+      Object.assign(params,{mode:'create',duration:data.duration,aspect_ratio:ratio},data.model.startsWith('Kling')?{sound:data.sound===true,quality:'standard'}:{resolution:data.resolution==='1080p'?'1080p':'720p'})
     }
     options.method='POST'
     options.headers['Content-Type']='application/json'

@@ -79,7 +79,7 @@ function clearPending(){
 }
 const keyFor=p=>tab.getItem(p+'_key')||''
 const choose=(value,label)=>new Option(label,value)
-let composer,modelButton,ratioButton,durationButton,submitButton,editor,busy=false
+let composer,modelButton,submitLabel,submitButton,editor,busy=false
 function showApiSettings(wanted=providerFor(medium)) {
  dialog('API settings')
  const form=node('form','api-settings')
@@ -154,19 +154,72 @@ function showApiSettings(wanted=providerFor(medium)) {
  }
  display()
 }
+// Keep the captured desktop and mobile forms intact, including their icons and toolbars.
+const settings=videoPage
+ ?{Ratio:'16:9',Duration:'5s',Quality:'1080p',Bitrate:'High',Audio:'On'}
+ :{'Aspect ratio':'3:4',Quality:'1K',Thinking:'Medium',Background:'Auto',Format:'PNG'}
+const changedSettings=new Set()
+function settingValues(label){
+ const p=providerFor(medium)
+ if(label==='Aspect ratio')return p==='youart'?['1:1','3:4','4:3','9:16','16:9']:['1:1','2:3','3:2']
+ if(label==='Ratio')return ['16:9','9:16','1:1']
+ if(label==='Duration')return ['4s','5s','6s','8s','10s']
+ if(label==='Quality')return values[videoPage?'res':'ires']
+ return extraOptions[label]
+}
+function setSetting(label,value){
+ settings[label]=value
+ changedSettings.add(label)
+ const button=q('button[aria-label="'+label+'"]',composer)
+ if(!button)return
+ const labels=all('span',button).filter(n=>!n.children.length&&!n.closest('.invisible')&&settingValues(label).includes(text(n)))
+ for(const n of labels)n.textContent=value
+ if(label==='Audio')button.setAttribute('aria-pressed',String(value==='On'))
+}
+function showParameters(){
+ dialog('Generation settings')
+ const form=node('form','api-settings')
+ for(const [label,value] of Object.entries(settings)){
+  const wrap=node('label'),select=node('select')
+  select.name=label
+  for(const v of settingValues(label))select.add(choose(v,v))
+  select.value=value
+  wrap.append(node('span','',label),select)
+  form.append(wrap)
+ }
+ const actions=node('div','api-actions'),save=node('button','','Apply')
+ save.type='submit'
+ actions.append(save)
+ form.append(node('small','','Available generation options depend on the selected model.'),actions)
+ form.onsubmit=e=>{
+  e.preventDefault();e.stopPropagation()
+  for(const [label,value] of new FormData(form))if(value!==settings[label])setSetting(label,value)
+  box.close()
+ }
+ box.append(form)
+}
 function refreshControls(){
  if(!composer)return
  const p=providerFor(medium),m=modelFor(p,medium)
- modelButton.textContent=nameFor(p,medium,m)
+ const label=all('span',modelButton).find(n=>!n.children.length&&text(n)&&text(n)!=='Model')
+ if(label)label.textContent=nameFor(p,medium,m)
+ const banner=videoPage&&q('p.truncate',composer)
+ if(banner){
+  banner.textContent=nameFor(p,medium,m)
+  if(banner.nextElementSibling)banner.nextElementSibling.textContent=m==='SeedancePro25VideoGenerate'?'Create cinematic videos up to 30 seconds':providerNames[p]+' · Text to video'
+ }
  modelButton.title=providerNames[p]+' · '+m
- const videoOptions=videoPage&&['SeedancePro25VideoGenerate','KlingV30VideoGenerate'].includes(m)
- durationButton.hidden=!videoOptions
- ratioButton.hidden=videoPage?!videoOptions:p==='youart'&&!Object.hasOwn(presets.youart.image,m)
- const ratios=videoPage?['16:9','9:16','1:1']:p==='youart'?['1:1','4:3','3:4','16:9','9:16']:['1:1','3:2','2:3']
- ratioButton.optionsList=ratios
- if(!ratios.includes(text(ratioButton)))ratioButton.textContent=ratios[0]
- submitButton.textContent=busy?'Working…':p==='youart'&&tab.getItem(pendingName())?'Resume':'Generate'
+ if(!videoPage&&!settingValues('Aspect ratio').includes(settings['Aspect ratio'])){
+  settings['Aspect ratio']='1:1'
+  const ratio=q('[aria-label="Aspect ratio"] span.truncate',composer)
+  if(ratio)ratio.textContent='1:1'
+ }
+ const resume=p==='youart'&&tab.getItem(pendingName())
+ const action=busy?'Working…':resume?'Resume':'Generate'
+ if(submitLabel)submitLabel.textContent=action
+ else submitButton.setAttribute('aria-label',busy||resume?action:'Send message')
  submitButton.disabled=busy
+ submitButton.title=action+' · '+providerNames[p]+' sets actual usage charges'
 }
 function selectModel(){
  const p=providerFor(medium),choices=presets[p][medium]
@@ -178,41 +231,85 @@ function selectModel(){
   tab.setItem(modelKey(p,medium),names[v]);refreshControls()
  })
 }
+function setupSettingsScroll(viewport){
+ const [left,right]=all('[data-slot=scroll-area-button]',viewport.parentElement)
+ if(!left||!right)return
+ function update(){
+  const end=viewport.scrollWidth-viewport.clientWidth-viewport.scrollLeft
+  for(const [b,hidden] of [[left,viewport.scrollLeft<1],[right,end<1]]){
+   b.classList.toggle('pointer-events-none',hidden)
+   b.classList.toggle('opacity-0',hidden)
+   b.classList.toggle('opacity-100',!hidden)
+   b.setAttribute('aria-hidden',String(hidden))
+   b.tabIndex=hidden?-1:0
+  }
+  for(const n of [viewport,viewport.parentElement]){
+   n.toggleAttribute('data-overflow-x-start',viewport.scrollLeft>=1)
+   n.toggleAttribute('data-overflow-x-end',end>=1)
+  }
+ }
+ for(const b of [left,right])b.onclick=e=>{
+  e.stopPropagation()
+  viewport.scrollBy({left:(b===left?-1:1)*Math.max(100,viewport.clientWidth-64),behavior:'smooth'})
+ }
+ viewport.addEventListener('scroll',update,{passive:true})
+ new ResizeObserver(update).observe(viewport)
+ update()
+}
 function mountEditor(){
  if(!videoPage&&path!=='/ai/image')return
- const original=q('main [contenteditable=true],main textarea')?.closest('form')
- if(!original)return
- const mobile=!!root.dataset.mobileView
- composer=node('form','mini-composer'+(videoPage&&!mobile?' mini-video':''))
- composer.setAttribute('aria-label','Create '+medium)
- editor=node('textarea')
- editor.placeholder=videoPage?'Describe the video you want to create':'Describe the image you want to create'
- editor.setAttribute('aria-label','Prompt')
- editor.maxLength=2000;editor.rows=1
- const row=node('div','mini-row')
- function chip(label,value,run){
-  const b=node('button','mini-chip',value)
-  b.type='button';b.setAttribute('aria-label',label)
-  b.onclick=e=>{e.stopPropagation();run(b)}
-  row.append(b);return b
+ editor=q('main [contenteditable=true],main textarea:not([hidden])')
+ const form=editor?.closest('form')
+ if(!form)return
+ modelButton=q('button[data-kind=model],button[aria-label=Model]',form)
+ submitButton=q('button[type=submit]',form)
+ if(!modelButton||!submitButton)return
+ composer=form
+ submitLabel=all('span',submitButton).find(n=>text(n)==='Generate')
+ if(!editor.ariaLabel)editor.setAttribute('aria-label','Prompt')
+ if(!modelButton.ariaLabel)modelButton.setAttribute('aria-label','Model')
+ form.onsubmit=e=>{e.preventDefault();e.stopPropagation();generateMedia()}
+ submitButton.onclick=e=>e.stopPropagation()
+ editor.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();form.requestSubmit()}}
+ if(editor.tagName==='TEXTAREA'){
+  editor.maxLength=2000
+  editor.oninput=()=>{editor.style.height='auto';editor.style.height=Math.min(130,editor.scrollHeight)+'px'}
  }
- modelButton=chip('Model','',selectModel)
- modelButton.dataset.kind='model'
- ratioButton=chip('Aspect ratio','',b=>simpleChoices(b,b.optionsList,v=>b.textContent=v))
- durationButton=chip('Duration','5s',b=>simpleChoices(b,['4s','5s','6s','8s','10s'],v=>b.textContent=v))
- submitButton=node('button','mini-generate','Generate')
- submitButton.type='submit';submitButton.onclick=e=>e.stopPropagation()
- row.append(submitButton)
- composer.append(editor,row)
- composer.onsubmit=e=>{e.preventDefault();e.stopPropagation();generateMedia()}
- editor.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();composer.requestSubmit()}}
- editor.oninput=()=>{editor.style.height='auto';editor.style.height=Math.min(108,editor.scrollHeight)+'px'}
- if(draft){editor.value=draft;editor.oninput()}
- if(!videoPage&&!mobile){
-  const frame=original.closest('[data-slot=composer-frame]')
-  if(frame)frame.replaceChildren(composer)
-  else original.replaceWith(composer)
- }else original.replaceWith(composer)
+ modelButton.onclick=e=>{e.stopPropagation();selectModel()}
+ for(const b of all('button[aria-label]',form)){
+  const label=b.ariaLabel
+  if(label==='Settings'||label==='Search settings')b.onclick=e=>{e.stopPropagation();showParameters()}
+  if(Object.hasOwn(settings,label))b.onclick=e=>{
+   e.stopPropagation()
+   const kind={'Aspect ratio':'iratio',Ratio:'ratio',Quality:videoPage?'res':'ires'}[label]
+   if(kind)return options(b,kind,v=>setSetting(label,v))
+   simpleChoices(b,settingValues(label),v=>setSetting(label,v))
+  }
+  if(label==='Elements')b.onclick=e=>{e.stopPropagation();references(b)}
+ }
+ const tabs=all('button[role=tab]',form)
+ for(const tab of tabs)tab.onclick=e=>{
+  e.stopPropagation()
+  for(const t of tabs){
+   t.setAttribute('aria-selected',String(t===tab))
+   t.toggleAttribute('data-active',t===tab)
+   t.tabIndex=t===tab?0:-1
+  }
+  const indicator=q('.q-tabs-indicator',tab.parentElement)
+  indicator?.style.setProperty('--active-tab-left',tab.offsetLeft+'px')
+  indicator?.style.setProperty('--active-tab-right',(tab.parentElement.clientWidth-tab.offsetLeft-tab.offsetWidth)+'px')
+  const extend=text(tab)==='Extend Video'
+  const field=q('[data-slot=composer-media-field]',form)
+  if(!field)return
+  field.dataset.extend=String(extend)
+  for(const span of all('span',field)){
+   if(span.children.length)continue
+   if(['References','Source video'].includes(text(span)))span.textContent=extend?'Source video':'References'
+   if(['Image · Video · Audio','Local preview only'].includes(text(span)))span.textContent=extend?'Local preview only':'Image · Video · Audio'
+  }
+ }
+ const viewport=q('[data-slot=scroll-area-viewport]',form)
+ if(viewport)setupSettingsScroll(viewport)
  refreshControls()
 }
 async function providerCall(path,key,data){
@@ -270,20 +367,49 @@ async function runYouArt(key,params){
  }
  if(box.open&&q('.job-progress',box))throw new Error('The job is still running. Use Resume to check its progress.')
 }
-async function generateMedia(){
+function generationOptions(provider,model){
+ const params={},unsupported=[]
+ const nano=provider==='youart'&&['NanoBanana3Generate','NanoBanana21Generate'].includes(model)
+ const gpt=provider==='youart'&&model==='GptImage2Generate'
+ const seedance=provider==='youart'&&model==='SeedancePro25VideoGenerate'
+ const kling=provider==='youart'&&model==='KlingV30VideoGenerate'
+ if(gpt||provider==='openai')params.format=settings.Format.toLowerCase()
+ if(seedance&&['720p','1080p'].includes(settings.Quality))params.resolution=settings.Quality
+ if(nano&&['1K','2K','4K'].includes(settings.Quality))params.resolution=settings.Quality
+ if(kling)params.sound=settings.Audio==='On'
+ if(provider==='openai'&&settings.Background!=='Auto')params.background=settings.Background.toLowerCase()
+ for(const label of changedSettings){
+  const supported={Format:params.format,Quality:params.resolution,Audio:kling,Background:provider==='openai',Ratio:seedance||kling,Duration:seedance||kling,'Aspect ratio':provider!=='youart'||gpt||nano}
+  if(!supported[label])unsupported.push(label)
+ }
+ if(q('.preview-file',composer))unsupported.push('Reference files')
+ if(q('[data-extend=true]',composer))unsupported.push('Extend Video')
+ return {params,unsupported}
+}
+async function generateMedia(index=1,confirmed=false){
  if(busy)return
  closeChoices()
- const p=providerFor(medium),key=keyFor(p),model=modelFor(p,medium),prompt=editor.value.trim()
+ const p=providerFor(medium),key=keyFor(p),model=modelFor(p,medium),prompt=(editor.value??editor.innerText).trim()
  if(!key||!model)return showApiSettings()
  const pending=p==='youart'&&tab.getItem(pendingName())
  if(!prompt&&!pending){editor.focus();return}
- const ratio=text(ratioButton),duration=text(durationButton).slice(0,-1)
+ if(!pending&&prompt.length>2000)return dialog('Prompt too long','Use up to 2,000 characters.')
+ const ratio=settings.Ratio||settings['Aspect ratio'],duration=settings.Duration?.slice(0,-1)
+ const {params,unsupported}=generationOptions(p,model)
+ const count=parseInt(text(q('[data-slot=stepper-value]',composer)||q('[aria-label="More generations"]',composer)?.previousElementSibling))||1
+ if(!confirmed&&!pending&&unsupported.length){
+  dialog('Check generation settings','These controls are preview only for this model. '+unsupported.join(', ')+'. No files will be sent.')
+  const proceed=node('button','job-action','Generate without these options')
+  proceed.onclick=()=>generateMedia(index,true)
+  box.append(proceed)
+  return
+ }
  const size={'3:2':'1536x1024','2:3':'1024x1536'}[ratio]||'1024x1024'
  busy=true;refreshControls()
  dialog(pending?'Checking YouArt job':'Generating '+medium,providerNames[p]+' · '+nameFor(p,medium,model))
  q('p',box).className='job-progress'
  try{
-  const result=p==='youart'?await runYouArt(key,{model,prompt,ratio,duration}):p==='openai'?await providerCall('generate',key,{model,prompt,size}):await customCall({key,model,prompt,size,endpoint:tab.api_custom_endpoint})
+  const result=p==='youart'?await runYouArt(key,{model,prompt,ratio,duration,...params}):p==='openai'?await providerCall('generate',key,{model,prompt,size,...params}):await customCall({key,model,prompt,size,endpoint:tab.api_custom_endpoint})
   if(!result)return
   const media=node(videoPage?'video':'img')
   if(videoPage){media.controls=true;media.playsInline=true}
@@ -292,12 +418,18 @@ async function generateMedia(){
    dialog('Generation complete','Preview unavailable. Open your result directly.',result.original,'Open result on YouArt')
    return
   }
-  media.src=result.blob?URL.createObjectURL(result.blob):'data:image/png;base64,'+result.image
+  const format=result.format||'png'
+  media.src=result.blob?URL.createObjectURL(result.blob):'data:image/'+format+';base64,'+result.image
   dialog('Your generated '+medium,nameFor(p,medium,result.model||model),null,null,media)
   const link=node('a','','Download '+medium)
-  const ext=result.blob?.type.split('/')[1]||'png'
+  const ext=result.blob?.type.split('/')[1]||format
   link.href=media.src;link.download='generated-'+medium+'.'+(ext==='quicktime'?'mov':ext)
   box.append(link)
+  if(index<count&&!pending){
+   const next=node('button','job-action','Generate next ('+(index+1)+' of '+count+')')
+   next.onclick=()=>generateMedia(index+1,true)
+   box.append(next)
+  }
   if(result.original)media.onerror=()=>{
    media.remove()
    box.insertBefore(node('p','','Your browser cannot preview this format. You can still download it.'),link)
@@ -305,7 +437,7 @@ async function generateMedia(){
  }catch(error){
   dialog('Generation unavailable',error.message)
   if(p==='youart'&&tab.getItem(pendingName())){
-   const remove=node('button','mini-chip','Forget pending job')
+   const remove=node('button','job-action','Forget pending job')
    remove.onclick=()=>{tab.removeItem(pendingName());refreshControls();box.close()}
    box.append(node('small','','Forgetting a job does not cancel it on YouArt. '),remove)
   }
@@ -487,10 +619,19 @@ function simpleChoices(b,options,apply){
  positionPanel(b,el)
 }
 const values={iratio:['Auto','1:1','3:4','4:3','2:3','3:2','9:16','16:9','5:4','4:5','21:9'],ratio:['21:9','16:9','4:3','1:1','3:4','9:16'],res:['480p','720p','1080p','4K'],ires:['1K','2K','4K','8K'],imodel:['Higgsfield Soul 2.0','Higgsfield Soul Cinema','Muse Image 2.0','Nano Banana 3','Nano Banana 2.1'],vmodel:['Seedance 2.6','Seedance 2.5','Genkai','Muse Video 2','Kling 4.5','Happy Wan']}
-async function options(b,kind){
+async function options(b,kind,apply){
  closeChoices()
  const el=await fragment('options/'+kind)
- if(!el)return simpleChoices(b,values[kind],v=>setValue(b,v,/.+/))
+ if(!el)return simpleChoices(b,apply?settingValues(b.ariaLabel):values[kind],apply||((v)=>setValue(b,v,/.+/)))
+ if(apply){
+  for(const item of all('[role^=menuitem]',el)){
+   const v=text(item).match(/Auto|\d+:\d+|\d+[pK]/)?.[0]
+   if(!settingValues(b.ariaLabel).includes(v)){item.remove();continue}
+   const active=v===settings[b.ariaLabel]
+   item.setAttribute('aria-checked',String(active))
+   item.toggleAttribute('data-checked',active)
+  }
+ }
  el.classList.add('choice-wrap')
  for(const x of all('[data-state="closed"]',el))x.dataset.state='open'
  el.removeAttribute('inert')
@@ -519,7 +660,7 @@ async function options(b,kind){
   }
   const pattern=kind.includes('ratio')?/Auto|\d+:\d+/:/\d+[pK]/
   const value=text(item).match(pattern)?.[0]
-  if(value)setValue(b,value,pattern)
+  if(value)apply?apply(value):setValue(b,value,pattern)
  }
  positionPanel(b,el)
 }
@@ -527,7 +668,7 @@ all('[contenteditable=true]').forEach(editor=>{
  const hint=q('[data-prompt-placeholder]',editor.parentElement)
  editor.addEventListener('input',()=>{
   hint?.classList.toggle('rep-hidden',!!text(editor))
-  for(const b of all('main button[disabled]'))if(/^Generate/.test(text(b)))b.disabled=false
+  if(!busy)for(const b of all('main button[disabled]'))if(/^Generate/.test(text(b)))b.disabled=false
  })
  editor.onpaste=e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))}
 })
@@ -543,7 +684,7 @@ if(draft){
 }
 function references(b){
  const input=node('input')
- input.type='file';input.accept='image/*,video/*,audio/*'
+ input.type='file';input.accept=b.closest('[data-extend=true]')?'video/*':'image/*,video/*,audio/*'
  input.onchange=()=>{
   const file=input.files[0]
   if(!file)return
@@ -554,14 +695,18 @@ function references(b){
    preview.append(image)
   }
   preview.append(node('span','',file.name))
-  const clear=node('button','','×');clear.onclick=e=>{e.stopPropagation();preview.remove()}
+  const clear=node('button','','×');clear.type='button';clear.onclick=e=>{e.stopPropagation();preview.remove()}
   preview.append(clear)
-  b.after(preview)
+  if(composer?.contains(b)){
+   preview.title='Local preview only. This file stays on your device.'
+   const area=q('[data-slot=composer-prompt-area]',composer)||q('[data-slot=composer-media-field]',composer)||composer
+   area.prepend(preview)
+  }else b.after(preview)
  }
  input.click()
 }
 function step(b,up){
- const group=b.parentElement,span=q('span',group)
+ const group=b.parentElement,span=q(':scope > span',group)
  if(!span)return
  const count=Math.max(1,Math.min(4,(parseInt(text(span))||1)+(up?1:-1)))
  span.firstChild.textContent=String(count)+(span.childNodes.length===1&&text(span).includes('/')?'/4':'')

@@ -32,13 +32,19 @@ try {
  assert.equal(last.options.headers.Authorization,auth)
  assert.equal(last.options.headers['Idempotency-Key'],submit.idempotencyKey)
  assert.equal(JSON.parse(last.options.body).params.image_size,'landscape_4_3')
- await call({...submit,model:'NanoBanana3Generate'})
+ await call({...submit,format:'jpeg'})
+ assert.equal(JSON.parse(last.options.body).params.output_format,'jpeg')
+ await call({...submit,model:'NanoBanana3Generate',resolution:'2K'})
+ assert.equal(JSON.parse(last.options.body).params.resolution,'2K')
  assert.equal(JSON.parse(last.options.body).params.aspect_ratio,'4:3')
  for(const model of ['SeedancePro25VideoGenerate','KlingV30VideoGenerate']){
-  const job={...submit,model,ratio:'16:9',duration:'5'}
+  const job={...submit,model,ratio:'16:9',duration:'5',resolution:'1080p',sound:true}
   assert.equal((await call({...job,duration:'90'})).status,400)
   assert.equal((await call(job)).status,200)
-  assert.equal(JSON.parse(last.options.body).params.duration,'5')
+  const params=JSON.parse(last.options.body).params
+  assert.equal(params.duration,'5')
+  if(model.startsWith('Kling'))assert.equal(params.sound,true)
+  else assert.equal(params.resolution,'1080p')
  }
  await call({action:'status',id:'job_1234'})
  assert.equal(last.url,'https://platform.youart.ai/v1/generations/job_1234')

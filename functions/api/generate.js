@@ -21,10 +21,14 @@ export async function onRequestPost({ request }) {
   const prompt = typeof data.prompt === 'string' ? data.prompt.trim() : '';
   const model = typeof data.model === 'string' ? data.model.trim() : '';
   if (!prompt || prompt.length > 2000 || !MODEL_PATTERN.test(model)) return reply({ error: 'Enter a prompt and a valid OpenAI image model ID.' }, 400);
+  const format = ['png','webp','jpeg'].includes(data.format) ? data.format : 'png';
+  const options = {};
+  if (format !== 'png') options.output_format = format;
+  if (['opaque','transparent'].includes(data.background)) options.background = data.background;
   try {
     const upstream = await fetch('https://api.openai.com/v1/images/generations', {
       method: 'POST', redirect: 'error', headers: { 'Authorization': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, prompt, n: 1, size: ['1024x1536','1536x1024'].includes(data.size) ? data.size : '1024x1024' }), signal: AbortSignal.timeout(90000)
+      body: JSON.stringify({ model, prompt, ...options, n: 1, size: ['1024x1536','1536x1024'].includes(data.size) ? data.size : '1024x1024' }), signal: AbortSignal.timeout(90000)
     });
     if (!upstream.ok) {
       const error = upstream.status === 401 ? 'The API key was rejected.' : upstream.status === 429 ? 'The provider rate limit or quota was reached.' : upstream.status === 400 || upstream.status === 404 ? 'The provider rejected this model or request. Check the model ID and account access.' : 'The image provider could not complete the request.';
@@ -33,6 +37,6 @@ export async function onRequestPost({ request }) {
     const result = await upstream.json();
     const image = result.data?.[0]?.b64_json;
     if (typeof image !== 'string' || image.length > 25000000 || !/^[A-Za-z0-9+/=]+$/.test(image)) throw new Error('Invalid image response');
-    return reply({ image, model });
+    return reply({ image, model, format });
   } catch { return reply({ error: 'Image generation failed. Please try again.' }, 502); }
 }
