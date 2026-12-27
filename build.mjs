@@ -56,7 +56,7 @@ for(const file of files){
   }
  }
  mkdirSync(dirname(out),{recursive:true})
- if(/^(?:index|ai\/(?:image|video)|mobile\/ai_(?:image|video))\.html$/.test(file))
+ if(/^(?:index|audio|ai\/(?:image|video)|mobile\/(?:audio|ai_(?:image|video)))\.html$/.test(file))
   writeFileSync(out,bundleStyles(readFileSync(src,'utf8')))
  else copyFileSync(src,out)
 }

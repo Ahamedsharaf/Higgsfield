@@ -75,3 +75,49 @@ html:is(:root,#app#app#app#app){
 @media(min-width:900px){.shortcut-grid [data-mod=features]{grid-template-columns:repeat(3,minmax(0,1fr))!important}}
 
 .video-signup-reservation{display:none!important}
+
+/* Match the imported theme specificity without changing its composer layout. */
+html:is(:root,#app#app#app#app){
+ .catalog-counts,.provider-tabs,.picker-footer,.picker-head{display:flex;align-items:center;gap:5px}
+ .catalog-counts span,.provider-tabs button{flex:1;border-radius:8px;background:#2c2d31;color:#d1d2d6;font-size:12px;text-align:center;padding:8px 4px;white-space:nowrap}
+ .catalog-counts:empty{display:none}
+ .discovery-state,.picker-note{font-size:12px;line-height:1.45;color:#bbbcc2}
+ .model-picker{position:fixed;z-index:100005;display:flex;flex-direction:column;gap:10px;width:min(380px,94vw);max-height:min(545px,75dvh);padding:14px;border-radius:20px;border:1px solid #ffffff18;background:#1b1c1f;color:#fafafa;box-shadow:0 12px 70px #000a;pointer-events:auto;box-sizing:border-box}
+ .model-picker button{cursor:pointer;color:inherit}
+ .picker-head{justify-content:space-between;font-size:16px}
+ .picker-head button{width:28px;height:28px;background:#303135;border-radius:50%;font-size:20px}
+ .model-picker input{width:100%;height:38px;flex:none;padding:0 12px;background:#101113;border-radius:10px;color:#fff;font-size:14px;outline:none;border:1px solid #ffffff20}
+ .model-picker input:focus{border-color:#d5ff0066}
+ .provider-tabs button[aria-pressed=true]{background:#414248;color:#fff;font-weight:600}
+ .picker-results{overflow:auto;overscroll-behavior:contain;min-height:52px;scrollbar-width:thin}
+ .model-result{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border-radius:12px;padding:10px 9px}
+ .model-result:hover,.model-result[aria-pressed=true]{background:#ffffff0c}
+ .model-mark{display:grid;place-items:center;flex:none;height:36px;width:36px;border:1px solid #ffffff18;background:linear-gradient(140deg,#414347,#252529);border-radius:11px;font-weight:600;font-size:13px}
+ .model-copy{min-width:0;display:grid;gap:2px}
+ .model-copy strong,.model-copy small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ .model-copy strong{font-weight:500;font-size:14px}
+ .model-copy small,.picker-results p{color:#aaaab4;font-size:12px}
+ .model-check{margin-left:auto;color:#d4ff00}
+ .picker-footer{border-top:1px solid #ffffff14;padding-top:9px;justify-content:space-between}
+ .picker-footer button{padding:8px;font-size:13px;color:#d7d7da;border-radius:8px}
+ .picker-footer button:first-child{color:#d4ff00}
+ .picker-footer button:hover{background:#ffffff0e}
+ .picker-footer button:disabled{opacity:.4;cursor:default}
+ .preview-box audio{width:100%;margin-top:36px}
+ .ref-tray{display:flex;align-items:center;gap:5px;overflow-x:auto;max-width:100%;padding:5px 8px}
+ .ref-tray .preview-file{display:flex;align-items:center;gap:7px;flex:none;background:#36373b;border-radius:10px;padding:5px 8px;cursor:pointer;font-size:12px}
+ .ref-tray button{cursor:pointer;font-size:14px;color:#fff}
+ .ref-tray img{height:29px;width:29px;border-radius:6px;object-fit:cover}
+ .ref-tray:empty{display:none}
+ [data-kind=model] span.truncate{max-width:clamp(84px,16vw,200px)}
+ @media(max-width:767px){
+  .model-picker{inset:auto 0 0;width:100%;border-radius:22px 22px 0 0;padding:16px 14px max(14px,env(safe-area-inset-bottom));box-shadow:0 -30px 100px #000b}
+  .model-picker input{height:42px;font-size:16px}
+  .provider-tabs button,.picker-footer button{min-height:40px;font-size:13px}
+  .model-result{padding:12px 8px}
+  [data-mobile-composer-shell] button[aria-label=Model] span.truncate{max-width:34vw}
+ }
+}
+html:is(:root,#app#app#app#app) .model-picker .scope-toggle{font-size:12px;white-space:nowrap;padding:0 4px;background:none;color:#d4ff00;width:auto;height:auto;border-radius:0}
+.model-picker .scope-toggle[hidden],.ref-tray[hidden]{display:none!important}
+.model-result[disabled]{opacity:.5;cursor:default!important}

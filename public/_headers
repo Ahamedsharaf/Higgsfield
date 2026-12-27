@@ -6,4 +6,4 @@
 /media/*
   Cache-Control: public, max-age=86400
 /custom-api.js
-  Content-Security-Policy: default-src 'none'; connect-src https:
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src https:

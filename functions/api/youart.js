@@ -29,13 +29,13 @@ export async function onRequestPost({request}) {
   const auth=request.headers.get('Authorization')||''
   if(!/^Bearer ya_[a-zA-Z0-9_.-]{12,400}$/.test(auth))return reply({error:'Enter a valid YouArt API key.'},401)
   const length=Number(request.headers.get('Content-Length'))
-  if(length>12000)return reply({error:'Request too large.'},413)
+  if(length>64000)return reply({error:'Request too large.'},413)
   const chunks=[]
   let bytes=0,data
   try{
     for await (const part of request.body) {
       bytes+=part.byteLength
-      if(bytes>12000)return reply({error:'Request too large.'},413)
+      if(bytes>64000)return reply({error:'Request too large.'},413)
       chunks.push(part)
     }
     data=JSON.parse(await new Blob(chunks).text())
@@ -52,17 +52,45 @@ export async function onRequestPost({request}) {
     const params={prompt:data.prompt.trim()}
     const ratio=data.ratio||'1:1'
     const sizes={'1:1':'square_hd','4:3':'landscape_4_3','3:4':'portrait_4_3','16:9':'landscape_16_9','9:16':'portrait_16_9'}
-    if(!Object.hasOwn(sizes,ratio))return reply({error:'Invalid aspect ratio.'},400)
-    if(data.model==='GptImage2Generate')Object.assign(params,{image_size:sizes[ratio],output_format:['png','jpeg','webp'].includes(data.format)?data.format:'png',quality:'medium',num_images:1})
-    if(['NanoBanana3Generate','NanoBanana21Generate'].includes(data.model))Object.assign(params,{aspect_ratio:ratio,resolution:['1K','2K','4K'].includes(data.resolution)?data.resolution:'1K',num_images:1})
-    if(['SeedancePro25VideoGenerate','KlingV30VideoGenerate'].includes(data.model)){
-      if(!['16:9','1:1','9:16'].includes(ratio)||!['4','5','6','8','10'].includes(data.duration))return reply({error:'Invalid video settings.'},400)
-      Object.assign(params,{mode:'create',duration:data.duration,aspect_ratio:ratio},data.model.startsWith('Kling')?{sound:data.sound===true,quality:'standard'}:{resolution:data.resolution==='1080p'?'1080p':'720p'})
+    if(!/^\d{1,3}:\d{1,3}$/.test(ratio))return reply({error:'Invalid aspect ratio.'},400)
+    const family=data.model.toLowerCase().replace(/[^a-z0-9]/g,'')
+    const resolution=['1K','2K','4K','8K','480p','720p','1080p'].includes(data.resolution)?data.resolution:null
+    if(family.includes('gptimage')){
+      if(!Object.hasOwn(sizes,ratio))return reply({error:'Choose a supported GPT Image aspect ratio.'},400)
+      Object.assign(params,{image_size:sizes[ratio],output_format:['png','jpeg','webp'].includes(data.format)?data.format:'png',quality:['low','medium','high'].includes(data.quality)?data.quality:'medium',num_images:1})
+    }else if(family.includes('nanobanana')){
+      Object.assign(params,{aspect_ratio:ratio,resolution:resolution||'1K',num_images:1})
+    }else if(family.includes('seedance')||family.includes('kling')&&data.duration){
+      if(!/^(?:[3-9]|[12]\d|30)$/.test(data.duration))return reply({error:'Invalid duration.'},400)
+      Object.assign(params,{duration:data.duration,aspect_ratio:ratio})
+      if(family.includes('klingv30')||family==='kling30'){
+        Object.assign(params,{mode:'create',sound:data.sound===true,quality:'standard'})
+      }else{
+        if(!family.includes('omni')&&family.includes('seedance'))params.mode='create'
+        params.resolution=resolution||'720p'
+      }
+    }
+    // Only permit known scalar parameters from the selected model's schema.
+    const allowed=['aspect_ratio','duration','resolution','sound','generate_audio','quality','output_format','thinking_level']
+    for(const key of allowed){
+      const val=data.fields?.[key]
+      if(typeof val==='boolean'||typeof val==='string'&&/^[a-zA-Z0-9_.:-]{1,32}$/.test(val))params[key]=val
+    }
+    const inputs={}
+    if(data.inputs){
+      let count=0
+      for(const [field,urls] of Object.entries(data.inputs)){
+        if(!/^(?:images?|videos?|audios?|first_frame|end_frame|keyframe)$/.test(field)||!Array.isArray(urls))return reply({error:'Invalid reference field.'},400)
+        for(const url of urls){
+          if(++count>14||typeof url!=='string'||url.length>4096||!/^https:\/\//.test(url))return reply({error:'Invalid reference URL.'},400)
+        }
+        inputs[field]=urls
+      }
     }
     options.method='POST'
     options.headers['Content-Type']='application/json'
     options.headers['Idempotency-Key']=data.idempotencyKey
-    options.body=JSON.stringify({model:data.model,params})
+    options.body=JSON.stringify({model:data.model,params,...(Object.keys(inputs).length?{inputs}:{})})
   }else return reply({error:'Invalid job or request.'},400)
   try{
     const res=await fetch(url,options)

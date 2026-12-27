@@ -23,6 +23,7 @@ export async function onRequestPost({ request }) {
   if (!prompt || prompt.length > 2000 || !MODEL_PATTERN.test(model)) return reply({ error: 'Enter a prompt and a valid OpenAI image model ID.' }, 400);
   const format = ['png','webp','jpeg'].includes(data.format) ? data.format : 'png';
   const options = {};
+  if (['low','medium','high'].includes(data.quality)) options.quality = data.quality;
   if (format !== 'png') options.output_format = format;
   if (['opaque','transparent'].includes(data.background)) options.background = data.background;
   try {
