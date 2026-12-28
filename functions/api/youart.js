@@ -44,7 +44,7 @@ export async function onRequestPost({request}) {
     if(!data||typeof data!=='object')throw Error()
   }catch{return reply({error:'Invalid request.'},400)}
   let url=base
-  const options={headers:{Authorization:auth},redirect:'error',signal:AbortSignal.timeout(30000)}
+  const options={headers:{Authorization:auth},redirect:'error',signal:AbortSignal.timeout(data.action==='status'?12000:30000),...(data.action==='status'?{cache:'no-store'}:{})}
   if(data.action==='status'&&typeof data.id==='string'&&idPattern.test(data.id)) url+='/'+data.id
   else if(data.action==='submit'){
     if(typeof data.model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/.test(data.model)||
@@ -96,6 +96,10 @@ export async function onRequestPost({request}) {
         inputs[field]=urls
       }
     }
+    if(/^(MuseVideo2Generate|muse-video-2)$/i.test(data.model)){
+      if(inputs.first_frame?.length&&(inputs.image?.length||inputs.audio?.length))return reply({error:'Use first frame or references separately.'},400)
+      if(data.masterUrl&&(!inputs.audio||inputs.audio.length!==1||inputs.audio[0]!==data.masterUrl))return reply({error:'Original audio is missing. Attach the recording again.'},400)
+    }
     options.method='POST'
     options.headers['Content-Type']='application/json'
     options.headers['Idempotency-Key']=data.idempotencyKey
@@ -112,6 +116,8 @@ export async function onRequestPost({request}) {
     const job=await res.json()
     const id=job.id||data.id
     if(!id||!idPattern.test(id))throw Error()
-    const urls=mediaUrls(job.outputs);return reply({id,status:job.status||'queued',url:urls[0],urls,estimated_cost_usd:typeof job.estimated_cost_usd==='number'?job.estimated_cost_usd:null,usd_cost:typeof job.usd_cost==='number'?job.usd_cost:null,error:typeof job.error?.message==='string'?job.error.message.replace(/https?:\/\/\S+|ya_[a-zA-Z0-9_.-]+/g,'[redacted]').slice(0,300):undefined})
+    const urls=mediaUrls(job.outputs)
+    const video=urls.find(url=>/\.(mp4|mov|webm|m4v)(?:[?#]|$)/i.test(url))
+    return reply({id,status:job.status||'queued',url:video||urls[0],urls,estimated_cost_usd:typeof job.estimated_cost_usd==='number'?job.estimated_cost_usd:null,usd_cost:typeof job.usd_cost==='number'?job.usd_cost:null,error:typeof job.error?.message==='string'?job.error.message.replace(/https?:\/\/\S+|ya_[a-zA-Z0-9_.-]+/g,'[redacted]').slice(0,300):undefined})
   }catch{return reply({error:'YouArt did not return a usable response. Check your job before retrying.'},502)}
 }

@@ -258,3 +258,13 @@ html:is(:root,#app#app#app#app) .studio-generation-form .studio-video-scroll::-w
  html:is(:root,#app#app#app#app) .studio-generation-form .studio-compact-cover>div{height:132px!important}
  html:is(:root,#app#app#app#app) .studio-generation-form .studio-media-dropzone{height:140px!important;min-height:140px!important}
 }
+
+/* Muse reference controls and compact, playable local attachments. */
+.studio-generation-form .ref-tray audio{display:block;width:226px;max-width:100%;height:34px}
+.studio-generation-form .muse-options{display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px;padding:8px 0}
+.studio-generation-form .muse-options label{display:flex;gap:6px;align-items:center;color:#eee;font-size:12px;cursor:pointer}
+.studio-generation-form .muse-options input[type=checkbox]{appearance:auto;width:15px;height:15px;margin:0;accent-color:#d4ff00}
+.studio-generation-form .muse-options>span{width:100%;text-wrap:pretty}
+.generation-card small[hidden]{display:none!important}
+.generation-card .card-tools .job-action{margin:0;font-size:12px}
+.generation-card .card-tools button[aria-label="Remove result"]{margin-left:auto}
