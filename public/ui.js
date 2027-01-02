@@ -644,7 +644,8 @@ async function runYouArt(key,params,storeName=pendingName(),progress=currentProg
    job=await providerCall('youart',key,{...pending,action:'submit'})
    pending.id=job.id
    if(!pending.id)throw Error('Missing job ID. Resume to check the same request.')
-   tab.setItem(storeName,JSON.stringify({id:pending.id,model:pending.model,started:pending.started,masterUrl:pending.masterUrl}))
+   tab.setItem(storeName,JSON.stringify({id:pending.id,model:pending.model,started:pending.started,masterUrl:pending.masterUrl,prompt:pending.prompt,ratio:pending.ratio}))
+   await rememberAccepted(storeName,key,pending)
   }catch(error){
    if([400,401,402,403,404,429].includes(error.status))tab.removeItem(storeName)
    throw error
@@ -667,7 +668,7 @@ async function runYouArt(key,params,storeName=pendingName(),progress=currentProg
   }
   const state=String(job.status||'').toLowerCase()
   if(['failed','canceled','cancelled','expired','rejected','error','timeout','timed_out'].includes(state)){
-   tab.removeItem(storeName)
+   tab.removeItem(storeName);forgetAccepted(storeName)
    throw Error(job.error||'YouArt marked the job as '+state+'.')
   }
   const complete=['succeeded','success','completed','done','finished'].includes(state)
@@ -675,10 +676,8 @@ async function runYouArt(key,params,storeName=pendingName(),progress=currentProg
   const video=links.find(url=>/\.(mp4|mov|webm|m4v)(?:[?#]|$)/i.test(url))
   const best=videoPage?video||links.find(url=>!/\.(jpg|jpeg|png|webp|gif|avif|mp3|wav|aac|ogg|flac|m4a)(?:[?#]|$)/i.test(url)):links[0]
   if(best&&(complete||videoPage&&video&&!['queued','processing','running'].includes(state))){
-   tab.removeItem(storeName)
    const result={model:pending.model,original:best,urls:links,usd_cost:job.usd_cost,masterUrl:pending.masterUrl}
-   // A slow preview must never hold the Generate button or hide a finished video.
-   if(!videoPage)result.blob=await fetchMedia(best,45000).catch(()=>null)
+   // Archive the result before releasing the accepted job ID.
    return result
   }
   if(complete){
@@ -768,6 +767,106 @@ function pendingKey(p){
  return p==='youart'?pendingName():videoPage?'pending_video_'+p:null
 }
 let canvas,currentProgress
+// Store original media bytes, not just expiring provider links. All history stays on this browser.
+let historyDbPromise
+function historyDb(){
+ return historyDbPromise||=(new Promise((resolve,reject)=>{
+  const req=indexedDB.open('studio-generation-library',1)
+  req.onupgradeneeded=()=>{const store=req.result.createObjectStore('results',{keyPath:'id'});store.createIndex('kind','kind')}
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)
+ })).catch(error=>{historyDbPromise=null;throw error})
+}
+async function historyTx(mode,fn){
+ const db=await historyDb()
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('results',mode),store=tx.objectStore('results')
+  let value
+  tx.oncomplete=()=>resolve(value);tx.onabort=()=>reject(tx.error)
+  try{fn(store,v=>{value=v})}catch(error){tx.abort();reject(error)}
+ })
+}
+function historyPut(record){return historyTx('readwrite',store=>store.put(record))}
+function historyPatch(id,fn){
+ if(!id)return Promise.resolve()
+ return historyTx('readwrite',store=>{const req=store.get(id);req.onsuccess=()=>{if(req.result){fn(req.result);store.put(req.result)}}})
+}
+function historyWarning(card,message='Local storage unavailable. Download this result to keep it.'){
+ if(!card.isConnected)return
+ let warning=q('.history-warning',card)
+ if(!warning){warning=node('small','history-warning');warning.setAttribute('role','status');card.append(warning)}
+ warning.textContent=message
+}
+async function removeHistoryCard(card,cleanup=()=>{}){
+ try{if(card.dataset.historyId)await historyTx('readwrite',store=>store.delete(card.dataset.historyId))}
+ catch{historyWarning(card,'Could not remove saved result. Try again.');return}
+ cleanup();card.remove()
+}
+function persistPatch(card,fn){return historyPatch(card.dataset.historyId,fn).catch(()=>historyWarning(card))}
+const acceptedPrefix='studio.accepted-job.v1.'
+async function credentialFingerprint(key){
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))
+ return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+}
+async function rememberAccepted(storeName,key,pending){
+ if(audioPage||!storeName||!pending.id)return
+ try{localStorage.setItem(acceptedPrefix+storeName,JSON.stringify({id:pending.id,model:pending.model,started:pending.started,masterUrl:pending.masterUrl,prompt:pending.prompt,ratio:pending.ratio,credential:await credentialFingerprint(key)}))}catch{}
+}
+function forgetAccepted(storeName){try{localStorage.removeItem(acceptedPrefix+storeName)}catch{}}
+async function restoreAccepted(savedIds){
+ if(audioPage||!keyFor('youart')||providerFor(medium)!=='youart')return
+ try{
+  const fingerprint=await credentialFingerprint(keyFor('youart')),base=pendingName()
+  for(const k of Object.keys(localStorage).filter(k=>k.startsWith(acceptedPrefix+base+':'))){
+   const name=k.slice(acceptedPrefix.length)
+   if(savedIds.has(name)){forgetAccepted(name);tab.removeItem(name);continue}
+   const job=JSON.parse(localStorage.getItem(k)||'null')
+   if(job?.id&&job.credential===fingerprint&&!tab.getItem(name))tab.setItem(name,JSON.stringify(job))
+  }
+ }catch{}
+}
+async function archiveOutputs(card,result){
+ if(!card.dataset.historyId)return
+ // Save secondary outputs individually so failure of one URL cannot lose the others.
+ for(const url of (result.urls||[])){
+  if(url===result.original||result.extraBlobs?.[url])continue
+  try{
+   const blob=await fetchMedia(url,90000)
+   if(!card.isConnected)return
+   await persistPatch(card,r=>{(r.result.extraBlobs||={})[url]=blob})
+   ;(result.extraBlobs||={})[url]=blob
+   const row=all('.extra-output',card).find(row=>row.dataset.outputUrl===url)
+   if(row){const i=(result.urls||[]).indexOf(url)+1,source=URL.createObjectURL(blob);row.replaceChildren(mediaDownload(source,'Download output '+i,i,blob),resultOpen(source,'Open output '+i))}
+  }catch{historyWarning(card,'An additional output could not be saved locally. Download it while its link is available.')}
+ }
+}
+async function restoreHistory(){
+ if(!composer)return new Set()
+ try{
+  const rows=await historyTx('readonly',(store,done)=>{const req=store.index('kind').getAll(medium);req.onsuccess=()=>done(req.result)})
+  const ids=new Set()
+  for(const row of rows.sort((a,b)=>a.createdAt-b.createdAt)){
+   ids.add(row.id)
+   if(tab.getItem(row.id)){tab.removeItem(row.id);forgetAccepted(row.id)}
+   if(all('[data-history-id]').some(c=>c.dataset.historyId===row.id))continue
+   const card=canvasCard(row.prompt,row.ratio)
+   card.dataset.historyId=row.id;card.dataset.favorite=String(!!row.favorite)
+   renderSavedResult(card,row.result,row.label,row.prompt)
+   card.classList.remove('loading')
+   if(!row.result.blob&&row.result.original&&!videoPage)recoverRemoteResult(card,row)
+   archiveOutputs(card,row.result)
+  }
+  return ids
+ }catch{const warning=node('p','history-warning','Saved history could not be opened. Your files have not been deleted.');composer.after(warning);return new Set()}
+}
+async function recoverRemoteResult(card,row){
+ try{
+  const blob=await fetchMedia(row.result.original,90000)
+  if(!card.isConnected)return
+  row.result.blob=blob
+  await persistPatch(card,r=>{r.result.blob=blob})
+  renderSavedResult(card,row.result,row.label,row.prompt)
+ }catch{historyWarning(card,'Original file is not saved locally; the provider link may have expired.')}
+}
 const activeRuns=new Set()
 function batchSize(){
  if(audioPage)return 1
@@ -817,7 +916,9 @@ function appendOtherOutputs(card,result){
  for(const [i,url] of (result.urls||[]).entries()){
   if(url===result.original)continue
   const row=node('div','card-tools extra-output')
-  row.append(mediaDownload(url,'Download output '+(i+1),i+1),resultOpen(url,'Open output '+(i+1)));card.append(row)
+  row.dataset.outputUrl=url
+  const blob=result.extraBlobs?.[url],source=blob?URL.createObjectURL(blob):url
+  row.append(mediaDownload(source,'Download output '+(i+1),i+1,blob),resultOpen(source,'Open output '+(i+1)));card.append(row)
  }
 }
 function correctionButton(card,tools,result){
@@ -853,6 +954,11 @@ function correctionButton(card,tools,result){
      jobId=job.id
      if(job.status==='COMPLETED'&&job.url){
       action.replaceWith(resultOpen(job.url,'Open lip-synced MP4'))
+      if(!result.urls?.includes(job.url)){
+       result.urls=[...(result.urls||[]),job.url]
+       await persistPatch(card,r=>{r.result.urls=result.urls})
+       archiveOutputs(card,result)
+      }
       note.textContent='Sync 3 finished. Open the corrected MP4 to review and save it. The original is still available.'
       return
      }
@@ -878,13 +984,12 @@ function showVideoResult(card,result,label){
  const video=node('video'),urls=[]
  video.controls=true;video.playsInline=true
  const local=blob=>{const url=URL.createObjectURL(blob);urls.push(url);return url}
- let source,recording=result.masterFile
+ let source=result.blob,recording=result.masterFile
  remove.type='button';remove.ariaLabel='Remove result'
- remove.onclick=()=>{
+ remove.onclick=()=>removeHistoryCard(card,()=>{
   video.pause()
   for(const url of urls)URL.revokeObjectURL(url)
-  card.remove()
- }
+ })
  let download=mediaDownload(result.original,result.masterUrl?'Model video':'Download video')
  tools.append(node('span','',label),download,resultOpen(result.original,'Open result'),remove)
  if(result.masterUrl)correctionButton(card,tools,result)
@@ -898,6 +1003,7 @@ function showVideoResult(card,result,label){
    source||=await fetchMedia(result.original,45000)
    if(!card.isConnected)return
    if(!source.type.startsWith('video/'))throw Error('Unexpected format')
+   if(!result.blob){result.blob=source;await persistPatch(card,r=>{r.result.blob=source})}
    if(!video.src){
     video.src=local(source)
     video.onerror=()=>{video.remove();status.hidden=false;status.textContent='Preview unavailable. Download the video to play it.'}
@@ -908,10 +1014,12 @@ function showVideoResult(card,result,label){
    status.textContent='Preparing original audio…'
    recording||=await fetchMedia(result.masterUrl,30000)
    if(!card.isConnected)return
+   if(!result.masterFile){result.masterFile=recording;await persistPatch(card,r=>{r.result.masterFile=recording})}
    const {originalAudioMovie,measureOffset}=await import('/original-audio.js')
    const offset=await measureOffset(source,recording)
-   const mov=await originalAudioMovie(source,recording,offset??0)
+   const mov=result.originalVoiceMovie||await originalAudioMovie(source,recording,offset??0)
    if(!card.isConnected)return
+   if(!result.originalVoiceMovie){result.originalVoiceMovie=mov;await persistPatch(card,r=>{r.result.originalVoiceMovie=mov})}
    tools.insertBefore(mediaDownload(local(mov),offset==null?'Voice swap · MOV':'Original voice · MOV',1,mov),download)
    status.textContent=offset==null?
     'Preview plays model audio. Timing could not be verified. The MOV replaces audio at 0:00 only. Use Correct lip sync to change mouth movements.':
@@ -957,7 +1065,8 @@ function imageActions(card,media,tools,remove,prompt,source){
  }
  download.remove()
  const bar=actions()
- const like=control('♡',b=>{const liked=b.textContent==='♡';b.textContent=liked?'♥':'♡';b.setAttribute('aria-pressed',String(liked))})
+ const like=control(card.dataset.favorite==='true'?'♥':'♡',b=>{const liked=b.textContent==='♡';b.textContent=liked?'♥':'♡';b.setAttribute('aria-pressed',String(liked));card.dataset.favorite=String(liked);persistPatch(card,r=>{r.favorite=liked})})
+ like.setAttribute('aria-pressed',String(card.dataset.favorite==='true'))
  like.ariaLabel='Favorite';like.classList.add('photo-like')
  card.append(bar,like)
  remove.title='Remove result'
@@ -991,6 +1100,39 @@ async function transferImage(id,file){
   location.assign('/ai/video?model=seedance-2-6')
  }else if(data)references(null,false,[data])
 }
+function renderSavedResult(card,result,label,prompt){
+  const media=node(medium==='image'?'img':(audioPage&&result.blob?.type?.startsWith('video/')?'video':medium))
+  if(videoPage||audioPage){media.controls=true;media.playsInline=true}
+  else media.alt='Generated image'
+  if(videoPage&&result.original){
+   showVideoResult(card,result,label)
+   return
+  }
+  if(result.original&&!result.blob){
+   const tools=node('div','card-tools'),remove=node('button','','×')
+   remove.type='button';remove.ariaLabel='Remove result';remove.onclick=()=>removeHistoryCard(card)
+   tools.append(mediaDownload(result.original,'Download '+medium),resultOpen(result.original),remove)
+   card.replaceChildren(node('p','',label),tools)
+   appendOtherOutputs(card,result)
+   return
+  }
+  const format=result.format||'png'
+  media.src=result.blob?URL.createObjectURL(result.blob):'data:image/'+format+';base64,'+result.image
+  const tools=node('div','card-tools')
+  const remove=node('button','','×')
+  remove.type='button';remove.ariaLabel='Remove result'
+  remove.onclick=()=>removeHistoryCard(card,()=>{if(media.src.startsWith('blob:'))URL.revokeObjectURL(media.src)})
+  card.replaceChildren(media,tools)
+  tools.append(node('span','',label),remove)
+  const fileKind=media.tagName.toLowerCase()==='video'?'video':medium
+  tools.insertBefore(mediaDownload(media.src,'Download '+fileKind,1,result.blob,format),remove)
+  appendOtherOutputs(card,result)
+  if(medium==='image')imageActions(card,media,tools,remove,prompt,result.blob)
+  media.onerror=()=>{
+   media.remove()
+   card.prepend(node('p','','Preview unavailable. Download the file to open it.'))
+  }
+}
 function canvasCard(prompt,ratio){
  if(!canvas){
   canvas=node('section','studio-canvas '+medium+'-canvas')
@@ -1018,6 +1160,7 @@ function canvasCard(prompt,ratio){
 }
 async function generateMedia(index=1,confirmed=false,resumeKey=null){
  if(busy||!audioPage&&activeRuns.size>=4)return
+ if(!resumeKey&&navigator.storage?.persist)navigator.storage.persist().catch(()=>{})
  closeChoices()
  const p=providerFor(medium),key=keyFor(p),model=modelFor(p,medium),prompt=(editor.value??editor.innerText).trim()
  if(!key||!model)return showApiSettings()
@@ -1073,7 +1216,9 @@ async function generateMedia(index=1,confirmed=false,resumeKey=null){
  return Promise.all(Array.from({length:count},(_,i)=>launch(i&&base?base+':'+crypto.randomUUID():storeName,{...params})))
  async function launch(storeName,params){
  const token=storeName||crypto.randomUUID()
- const card=canvasCard(prompt,ratio)
+ const previous=pending&&p==='youart'?JSON.parse(pending):null
+ const resultPrompt=previous?.prompt??prompt,resultRatio=previous?.ratio??ratio
+ const card=canvasCard(resultPrompt,resultRatio)
  activeRuns.add(token)
  if(audioPage)busy=true
  refreshControls()
@@ -1098,37 +1243,23 @@ async function generateMedia(index=1,confirmed=false,resumeKey=null){
   else if(p==='openai')result=await providerCall('generate',key,{model,prompt,size,...params})
   else result=await studio(p,key,{action:'image',model,prompt,size})
   if(!result)return
-  const media=node(medium==='image'?'img':(audioPage&&result.blob?.type?.startsWith('video/')?'video':medium))
-  if(videoPage||audioPage){media.controls=true;media.playsInline=true}
-  else media.alt='Generated image'
-  if(videoPage&&result.original&&!result.blob){
-   showVideoResult(card,result,nameFor(p,medium,result.model||model)+(result.usd_cost!=null?' · Charged '+money(result.usd_cost):''))
-   return
+  const label=nameFor(p,medium,result.model||model)+(result.usd_cost!=null?' · Charged '+money(result.usd_cost):'')
+  if(result.image&&!result.blob){
+   const format=result.format||'png'
+   result.blob=new Blob([Uint8Array.from(atob(result.image),c=>c.charCodeAt(0))],{type:'image/'+format})
+   delete result.image
   }
-  if(result.original&&!result.blob){
-   const tools=node('div','card-tools'),remove=node('button','','×')
-   remove.type='button';remove.ariaLabel='Remove result';remove.onclick=()=>card.remove()
-   tools.append(mediaDownload(result.original,'Download '+medium),resultOpen(result.original),remove)
-   card.replaceChildren(node('p','',nameFor(p,medium,result.model||model)+(result.usd_cost!=null?' · Charged '+money(result.usd_cost):'')),tools)
-   appendOtherOutputs(card,result)
-   return
-  }
-  const format=result.format||'png'
-  media.src=result.blob?URL.createObjectURL(result.blob):'data:image/'+format+';base64,'+result.image
-  const tools=node('div','card-tools')
-  const remove=node('button','','×')
-  remove.type='button';remove.ariaLabel='Remove result'
-  remove.onclick=()=>{if(media.src.startsWith('blob:'))URL.revokeObjectURL(media.src);card.remove()}
-  card.replaceChildren(media,tools)
-  tools.append(node('span','',nameFor(p,medium,result.model||model)+(result.usd_cost!=null?' · Charged '+money(result.usd_cost):'')),remove)
-  const label=media.tagName.toLowerCase()==='video'?'video':medium
-  tools.insertBefore(mediaDownload(media.src,'Download '+label,1,result.blob,format),remove)
-  appendOtherOutputs(card,result)
-  if(medium==='image')imageActions(card,media,tools,remove,prompt,result.blob)
-  media.onerror=()=>{
-   media.remove()
-   card.prepend(node('p','','Preview unavailable. Download the file to open it.'))
-  }
+  const id=(!audioPage&&storeName)||crypto.randomUUID()
+  card.dataset.historyId=id
+  const record={id,kind:medium,createdAt:Date.now(),prompt:resultPrompt,ratio:resultRatio,label,result,favorite:false}
+  let saved=false
+  try{await historyPut(record);saved=true}catch{}
+  if(saved&&storeName){tab.removeItem(storeName);forgetAccepted(storeName)}
+  renderSavedResult(card,result,label,resultPrompt)
+  if(!saved)historyWarning(card)
+  if(!result.blob&&result.original&&!videoPage)recoverRemoteResult(card,record)
+  archiveOutputs(card,result)
+  
  }catch(error){
   card.replaceChildren(node('p','',error.message))
   if(storeName&&tab.getItem(storeName)){
@@ -1136,7 +1267,7 @@ async function generateMedia(index=1,confirmed=false,resumeKey=null){
    const resume=node('button','job-action','Resume'),remove=node('button','job-action','Forget pending job')
    resume.type=remove.type='button'
    resume.onclick=()=>{if(busy||activeRuns.size>=4||providerFor(medium)!==p||tab.getItem(storeName)!==saved)return;card.remove();generateMedia(1,true,storeName)}
-   remove.onclick=()=>{if(busy)return;if(tab.getItem(storeName)===saved)tab.removeItem(storeName);refreshControls();card.remove()}
+   remove.onclick=()=>{if(busy)return;if(tab.getItem(storeName)===saved)tab.removeItem(storeName);forgetAccepted(storeName);refreshControls();card.remove()}
    card.append(resume)
    card.append(node('small','','Forgetting a job does not cancel it at the provider. '),remove)
   }
@@ -2191,6 +2322,8 @@ function applyModelQuery(){
 }
 applyModelQuery()
 mountEditor()
+restoreHistory().then(async ids=>{
+ await restoreAccepted(ids)
 if(composer&&providerFor(medium)==='youart'&&keyFor('youart')){
  const base=pendingName()
  for(const k of Object.keys(tab).filter(k=>k===base||k.startsWith(base+':'))){
@@ -2201,10 +2334,11 @@ if(composer&&providerFor(medium)==='youart'&&keyFor('youart')){
   const card=canvasCard(saved.prompt||'Pending generation'),retry=node('button','job-action','Resume'),forget=node('button','job-action','Forget')
   retry.type=forget.type='button'
   retry.onclick=()=>{if(activeRuns.size<4&&providerFor(medium)==='youart'){card.remove();generateMedia(1,true,k)}}
-  forget.onclick=()=>{tab.removeItem(k);card.remove()}
+  forget.onclick=()=>{tab.removeItem(k);forgetAccepted(k);card.remove()}
   card.replaceChildren(node('p','','Unfinished request · '+saved.model),retry,forget);card.classList.remove('loading')
  }
 }
+})
 if(videoPage||audioPage)publishedReady.then(()=>{const params=new URLSearchParams(location.search||route.split('?')[1]);const id=params.get('model')||params.get('audioModel');const aliases={seed_audio:'SeedAudio10Generate',seed_audio_1_5:'SeedAudio15StudioGenerate',muse_video_2_0:'MuseVideo2Generate','seedance_2_5':'SeedancePro25OmniReferenceGenerate','seedance-2-5':'SeedancePro25OmniReferenceGenerate','seedance-2-6':'SeedancePro26OmniReferenceGenerate','kling_4_5_preview':'KlingV45PreviewVideoGenerate','happy-wan':'HappyWanVideoGenerate','happy_wan':'HappyWanVideoGenerate'};if(id&&publishedModels.has(aliases[id]))useModel('youart',aliases[id]);else if(id){const guesses={'seedance-2-6':'Seedance 2.6','kling_4_5_preview':'Kling 4.5','flux_3_1_video':'FLUX 3.1 Video'};const name=guesses[id];if(name){const found=[...publishedModels.values()].find(m=>m.name===name||m.name===name+' Pro');if(found)useModel('youart',found.id)}}})
 
 if(videoPage&&composer&&tab.getItem('animate-image'))publishedReady.then(async()=>{

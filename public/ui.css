@@ -322,3 +322,5 @@ html:is(:root,#app#app#app#app) {
  @media(max-width:1100px){.studio-canvas.image-canvas:not(.inline-canvas){grid-template-columns:repeat(2,minmax(0,1fr))}}
  @media(max-width:767px){.studio-canvas.image-canvas:not(.inline-canvas){grid-template-columns:1fr}.photo-result>.photo-actions{position:static;padding:7px 6px 55px;justify-content:center}}
 }
+
+.history-warning{display:block;padding:8px 10px;color:#ffcf83;background:#2b2116;font-size:12px;line-height:1.4;border-radius:6px;margin:4px 0;overflow-wrap:anywhere}
