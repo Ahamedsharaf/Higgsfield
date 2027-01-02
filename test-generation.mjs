@@ -7,7 +7,11 @@ globalThis.fetch = async (url, init) => { upstreamRequest = {url, init}; return 
 assert.equal((await onRequestPost({ request: make({ prompt: 'test', model: 'gpt-image-1' }, { Authorization: '' }) })).status, 401);
 assert.equal((await onRequestPost({ request: make({ prompt: '', model: 'gpt-image-1' }) })).status, 400);
 assert.equal((await onRequestPost({ request: make({ prompt: 'test', model: 'gpt-image-1' }, { Origin: 'https://other.test' }) })).status, 403);
-assert.equal((await onRequestPost({ request: make({ prompt: 'x'.repeat(9000), model: 'gpt-image-1' }) })).status, 413);
+const longPrompt = 'அ'.repeat(20000);
+assert.equal((await onRequestPost({ request: make({ prompt: longPrompt, model: 'gpt-image-1' }) })).status, 200);
+assert.equal(JSON.parse(upstreamRequest.init.body).prompt, longPrompt);
+assert.equal((await onRequestPost({ request: make({ prompt: longPrompt + 'x', model: 'gpt-image-1' }) })).status, 400);
+assert.equal((await onRequestPost({ request: make({ prompt: 'x'.repeat(131073), model: 'gpt-image-1' }) })).status, 413);
 const response = await onRequestPost({ request: make({ prompt: 'test', model: 'gpt-image-1' }) });
 assert.equal(response.status, 200);
 assert.equal((await response.json()).image, 'YWJj');

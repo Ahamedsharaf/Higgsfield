@@ -12,7 +12,7 @@ export async function onRequestPost({ request }) {
     const { value, done } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > 8192) { await reader.cancel(); return reply({ error: 'Request is too large.' }, 413); }
+    if (size > 128 * 1024) { await reader.cancel(); return reply({ error: 'Request is too large.' }, 413); }
     chunks.push(value);
   }
   let data;
@@ -20,7 +20,7 @@ export async function onRequestPost({ request }) {
   if (!data || typeof data !== 'object') return reply({error:'Invalid request.'},400);
   const prompt = typeof data.prompt === 'string' ? data.prompt.trim() : '';
   const model = typeof data.model === 'string' ? data.model.trim() : '';
-  if (!prompt || prompt.length > 2000 || !MODEL_PATTERN.test(model)) return reply({ error: 'Enter a prompt and a valid OpenAI image model ID.' }, 400);
+  if (!prompt || prompt.length > 20000 || !MODEL_PATTERN.test(model)) return reply({ error: 'Enter a prompt and a valid OpenAI image model ID.' }, 400);
   const format = ['png','webp','jpeg'].includes(data.format) ? data.format : 'png';
   const options = {};
   if (['low','medium','high'].includes(data.quality)) options.quality = data.quality;

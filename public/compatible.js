@@ -38,7 +38,7 @@ export async function compatible(base,key,input){
  if(!['speech','image','video','status','content'].includes(action))throw Error('Unsupported operation.')
  if(['status','content'].includes(action)){
   if(!/^[a-z0-9_-]{1,150}$/i.test(id))throw Error('Invalid video ID.')
- }else if(!model||model.length>180||typeof prompt!=='string'||!prompt.trim()||prompt.length>(action==='video'?100000:4000))throw Error('Check the prompt and model.')
+ }else if(!model||model.length>180||typeof prompt!=='string'||!prompt.trim()||prompt.length>(action==='video'?100000:action==='image'?20000:4000))throw Error('Check the prompt and model.')
  const headers={Authorization:'Bearer '+key}
  const init={headers,credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(180000)}
  let path='/videos/'+id

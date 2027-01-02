@@ -57,6 +57,7 @@ box.onclose=()=>{if(!box.open)clearDialog()}
 box.onclick=e=>{if(e.target!==box)return
  const r=box.getBoundingClientRect()
  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)box.close()}
+const IMAGE_PROMPT_LIMIT=20000
 const videoPage=path==='/ai/video',audioPage=path==='/audio'
 const medium=videoPage?'video':audioPage?'audio':'image'
 const providerNames={youart:'YouArt',openai:'OpenAI',custom:'Custom API'}
@@ -565,7 +566,7 @@ function mountEditor(){
  submitButton.onclick=e=>{e.stopPropagation();if(audioPage){e.preventDefault();generateMedia()}}
  editor.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();form.requestSubmit()}}
  if(editor.tagName==='TEXTAREA'){
-  editor.maxLength=videoPage||audioPage?100000:2000
+  editor.maxLength=videoPage||audioPage?100000:IMAGE_PROMPT_LIMIT
   editor.oninput=()=>{editor.style.height='auto';editor.style.height=Math.min(130,editor.scrollHeight)+'px'}
  }
  modelButton.onclick=e=>{e.stopPropagation();selectModel()}
@@ -924,7 +925,7 @@ async function generateMedia(index=1,confirmed=false){
  if(!key||!model)return showApiSettings()
  const storeName=pendingKey(p),pending=storeName&&tab.getItem(storeName)
  if(!prompt&&!pending&&!((videoPage||audioPage)&&p==='youart'&&detailFor(model)?.specs.prompt?.required===false)){editor.focus();return}
- const limit=videoPage?100000:audioPage&&p==='youart'?(detailFor(model)?.specs.prompt?.max_length||100000):audioPage?4000:2000
+ const limit=videoPage?100000:audioPage&&p==='youart'?(detailFor(model)?.specs.prompt?.max_length||100000):audioPage?4000:IMAGE_PROMPT_LIMIT
  if(!pending&&prompt.length>limit)return dialog('Prompt too long','Use up to '+limit+' characters.')
  let actual;try{actual=!pending&&(videoPage||audioPage)&&p==='youart'?collectVideoFields(model,detailFor(model)):null}catch(e){return dialog('Check model settings',e.message)}
  const ratio=actual?.aspect_ratio||(!actual?settings.Ratio||settings['Aspect ratio']:undefined),duration=actual?.duration||(!actual?settings.Duration?.slice(0,-1):undefined)
@@ -949,7 +950,14 @@ async function generateMedia(index=1,confirmed=false){
  let sentPrompt=prompt
  if(!pending&&p==='youart'&&(videoPage||audioPage||plan.length)){
   if(medium==='image'&&plan.length&&detailFor(model)?.options.input_fidelity?.includes('high'))params.fields.input_fidelity='high'
-  sentPrompt=musePrompt(model,normalizeMentions(prompt,plan),plan,master)
+  const normalized=normalizeMentions(prompt,plan)
+  sentPrompt=musePrompt(model,normalized,plan,master)
+  if(medium==='image'){
+   const providerLimit=Number(detailFor(model)?.specs.prompt?.max_length)||100000
+   if(normalized.length>providerLimit)return dialog('Model prompt limit','This model accepts up to '+providerLimit.toLocaleString('en-US')+' characters. Choose another model or shorten the prompt. Your text is unchanged.')
+   // Keep all user text when optional guidance cannot fit.
+   if(sentPrompt.length>providerLimit)sentPrompt=normalized
+  }
   if(sentPrompt.length>Math.min(medium==='image'?100000:limit,detailFor(model)?.specs.prompt?.max_length||100000))return dialog('Prompt too long','Shorten the prompt to leave space for reference instructions.')
  }
  if(!confirmed&&!pending&&(((videoPage||audioPage)&&p!=='youart')||unsupported.length||(!videoPage&&!audioPage&&plan.length))){
