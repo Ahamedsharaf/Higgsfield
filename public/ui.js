@@ -431,7 +431,7 @@ function loadDetail(){
  studio('youart',key,{action:'models',model:id}).then(({detail})=>{
   if(keyFor('youart')!==key)return
   modelDetails.set(id,decodeDetail(detail))
-  if(modelId()===id){syncSettings();renderVideoConfig(true);refreshPrice()}
+  if(modelId()===id){syncSettings();renderVideoConfig(true);if(videoPage)matchAudioDuration();refreshPrice()}
  }).catch(()=>{refreshPrice()})
 }
 function settingValues(label){
@@ -579,27 +579,6 @@ function mountEditor(){
    simpleChoices(b,settingValues(label),v=>setSetting(label,v))
   }
   if(label==='Elements')b.onclick=e=>{e.stopPropagation();references(b)}
- }
- const tabs=all('button[role=tab]',form)
- for(const tab of tabs)tab.onclick=e=>{
-  e.stopPropagation()
-  for(const t of tabs){
-   t.setAttribute('aria-selected',String(t===tab))
-   t.toggleAttribute('data-active',t===tab)
-   t.tabIndex=t===tab?0:-1
-  }
-  const indicator=q('.q-tabs-indicator',tab.parentElement)
-  indicator?.style.setProperty('--active-tab-left',tab.offsetLeft+'px')
-  indicator?.style.setProperty('--active-tab-right',(tab.parentElement.clientWidth-tab.offsetLeft-tab.offsetWidth)+'px')
-  const extend=text(tab)==='Extend Video'
-  const field=q('[data-slot=composer-media-field]',form)
-  if(!field)return
-  field.dataset.extend=String(extend)
-  for(const span of all('span',field)){
-   if(span.children.length)continue
-   if(['References','Source video'].includes(text(span)))span.textContent=extend?'Source video':'References'
-   if(['Image · Video · Audio','Local preview only'].includes(text(span)))span.textContent=extend?'Local preview only':'Image · Video · Audio'
-  }
  }
  setupMentions()
  if(videoPage||audioPage)mountVideoExtras()
@@ -809,20 +788,74 @@ function appendOtherOutputs(card,result){
   row.append(mediaDownload(url,'Download output '+(i+1),i+1),resultOpen(url,'Open output '+(i+1)));card.append(row)
  }
 }
+function correctionButton(card,tools,result){
+ const action=node('button','lip-action','Correct lip sync')
+ action.type='button'
+ const requestId=crypto.randomUUID()
+ let jobId
+ action.onclick=()=>{
+  dialog(jobId?'Resume Sync 3':'Correct lip sync with Sync 3',jobId?
+   'Check the existing job without starting another generation.':
+   'Sync will receive the video and original recording and redraw the mouth. This separate paid job is billed by Sync based on frames. Use only footage and voices you have permission to process.')
+  const form=node('form','api-settings'),input=node('input'),label=node('label')
+  input.type='password';input.required=true;input.autocomplete='off';input.placeholder='Sync API key'
+  label.append(node('span','','Sync key · used once, never saved'),input)
+  const go=node('button','job-action',jobId?'Check existing job':'Send to Sync · paid correction')
+  go.type='submit'
+  form.append(label,resultOpen('https://sync.so/pricing','Check Sync pricing'),go)
+  box.append(form)
+  form.onsubmit=async e=>{
+   e.preventDefault();e.stopPropagation()
+   if(action.disabled)return
+   const key=input.value.trim()
+   if(!key||key===keyFor('youart')||key===keyFor('openai')||key===keyFor('custom')){input.value='';input.placeholder='Use a separate Sync API key';return}
+   input.value='';box.close()
+   action.disabled=true
+   const note=node('small','','Starting lip correction…')
+   note.setAttribute('role','status');card.append(note)
+   try{
+    const deadline=Date.now()+20*60*1000
+    while(card.isConnected){
+     const payload=jobId?{action:'status',id:jobId}:{action:'submit',confirmPaid:true,idempotencyKey:requestId,video:result.original,audio:result.masterUrl}
+     const job=await providerCall('lip-sync',key,payload)
+     jobId=job.id
+     if(job.status==='COMPLETED'&&job.url){
+      action.replaceWith(resultOpen(job.url,'Open lip-synced MP4'))
+      note.textContent='Sync 3 finished. Open the corrected MP4 to review and save it. The original is still available.'
+      return
+     }
+     if(['FAILED','REJECTED','CANCELLED','CANCELED','ERROR'].includes(job.status)){
+      note.textContent='Sync job '+jobId+' failed. Review the inputs in Sync. Your original is unchanged.'
+      action.remove();return
+     }
+     if(Date.now()>deadline)throw Error('Still processing.')
+     note.textContent='Correcting lip motion · '+jobId
+     await pollDelay(5000)
+    }
+   }catch(err){
+    note.textContent=err.message+(jobId?' · Job '+jobId:' Check Sync before retrying.')
+    action.textContent=jobId?'Resume lip sync':'Retry correction'
+    action.disabled=false
+   }
+  }
+ }
+ tools.append(action)
+}
 function showVideoResult(card,result,label){
  const tools=node('div','card-tools'),remove=node('button','','×'),status=node('small','','Video ready · Loading preview…')
  const video=node('video'),urls=[]
  video.controls=true;video.playsInline=true
  const local=blob=>{const url=URL.createObjectURL(blob);urls.push(url);return url}
- let source,recording=result.masterFile,voice
+ let source,recording=result.masterFile
  remove.type='button';remove.ariaLabel='Remove result'
  remove.onclick=()=>{
-  video.pause();voice?.pause()
+  video.pause()
   for(const url of urls)URL.revokeObjectURL(url)
   card.remove()
  }
- let download=mediaDownload(result.original,result.masterUrl?'Muse video':'Download video')
+ let download=mediaDownload(result.original,result.masterUrl?'Model video':'Download video')
  tools.append(node('span','',label),download,resultOpen(result.original,'Open result'),remove)
+ if(result.masterUrl)correctionButton(card,tools,result)
  card.replaceChildren(tools,status)
  appendOtherOutputs(card,result)
  async function preview(){
@@ -835,43 +868,25 @@ function showVideoResult(card,result,label){
    if(!source.type.startsWith('video/'))throw Error('Unexpected format')
    if(!video.src){
     video.src=local(source)
-    video.onerror=()=>{video.remove();voice?.pause();status.hidden=false;status.textContent='Preview unavailable. Download the video to play it.'}
-    const cached=mediaDownload(video.src,result.masterUrl?'Muse video':'Download video',1,source)
+    video.onerror=()=>{video.remove();status.hidden=false;status.textContent='Preview unavailable. Download the video to play it.'}
+    const cached=mediaDownload(video.src,result.masterUrl?'Model video':'Download video',1,source)
     download.replaceWith(cached);download=cached;card.prepend(video)
    }
    if(!result.masterUrl){status.hidden=true;return}
    status.textContent='Preparing original audio…'
    recording||=await fetchMedia(result.masterUrl,30000)
    if(!card.isConnected)return
-   if(!voice){
-    voice=node('audio');voice.preload='auto';voice.src=local(recording)
-    const align=()=>{if(Math.abs(voice.currentTime-video.currentTime)>0.065)voice.currentTime=video.currentTime}
-    const play=()=>{align();voice.play().catch(e=>{if(e.name!=='AbortError'&&!video.paused)status.textContent='Use the MOV download to hear your original audio.'})}
-    video.muted=true
-    video.onplay=play
-    video.onplaying=play
-    video.ontimeupdate=align
-    video.onseeking=()=>voice.pause()
-    video.onseeked=()=>{align();if(!video.paused)play()}
-    video.onwaiting=video.onpause=video.onended=()=>voice.pause()
-    video.onratechange=()=>{voice.playbackRate=video.playbackRate}
-    const toggle=node('button','job-action','Mute recording');toggle.type='button'
-    toggle.onclick=()=>{
-     if(!video.muted)video.muted=true
-     else {voice.muted=!voice.muted;toggle.textContent=voice.muted?'Play recording':'Mute recording'}
-    }
-    video.onvolumechange=()=>{voice.volume=video.volume;voice.muted=!video.muted;toggle.textContent=video.muted?'Mute recording':'Play recording'}
-    tools.insertBefore(toggle,remove)
-    if(!video.paused)play()
-   }
-   const {originalAudioMovie}=await import('/original-audio.js')
-   const mov=await originalAudioMovie(source,recording)
+   const {originalAudioMovie,measureOffset}=await import('/original-audio.js')
+   const offset=await measureOffset(source,recording)
+   const mov=await originalAudioMovie(source,recording,offset??0)
    if(!card.isConnected)return
-   tools.insertBefore(mediaDownload(local(mov),'Original audio · MOV',1,mov),download)
-   status.textContent='Preview uses your recording. Unmute the video to hear Muse audio instead.'
+   tools.insertBefore(mediaDownload(local(mov),offset==null?'Voice swap · MOV':'Original voice · MOV',1,mov),download)
+   status.textContent=offset==null?
+    'Preview plays model audio. Timing could not be verified. The MOV replaces audio at 0:00 only. Use Correct lip sync to change mouth movements.':
+    'Preview plays model audio. MOV uses your recording with '+Math.round(offset*1000)+' ms measured offset. This aligns sound without redrawing lips.'
   }catch(error){
    if(!card.isConnected)return
-   status.textContent=source&&result.masterUrl?'Original audio export unavailable. The Muse download contains generated sound.':'Video ready. Use Download or Open result if preview is slow.'
+   status.textContent=source&&result.masterUrl?'Original audio export unavailable. Model video retains its own audio.':'Video ready. Use Download or Open result if preview is slow.'
    status.after(retry)
   }
  }
@@ -922,17 +937,20 @@ async function generateMedia(index=1,confirmed=false){
  }
  const master=!pending&&p==='youart'?audioMaster(model):null
  if(master){
-  if(!master.duration)return dialog('Check audio',master.unreadable?'Unable to read this recording. Choose WAV or MP3, or turn off original audio sync.':'Still reading the audio length. Try again when the duration appears.')
-  if(master.duration>30.001)return dialog('Audio too long','Choose a clip up to 30 seconds or turn off original audio sync. No file was trimmed.')
-  if(!duration||Number(duration)<master.duration-0.001||Number(duration)-master.duration>4){
+  if(!master.duration)return dialog('Check audio',master.unreadable?'Unable to read this recording. Choose WAV or MP3.':'Still reading the audio length. Try again when the duration appears.')
+  const fit=fitSeconds(detailFor(model),master.duration)
+  if(!fit||drivenModel(model)&&master.duration<2)return dialog('Check recording length','Choose a recording within the model’s supported range. No file was trimmed.')
+  if([actual.generate_audio,actual.sound,actual.enable_audio].includes(false))return dialog('Audio is off','Enable Audio to match speech timing.')
+  if(Number(duration)!==fit){
    matchAudioDuration()
-   return dialog('Check duration','The duration has been matched to your audio. Review the new estimate before generating.')
+   return dialog('Check duration','The duration now matches the recording. Review the estimate before generating.')
   }
  }
  let sentPrompt=prompt
- if(!pending&&p==='youart'&&(videoPage||audioPage)){
+ if(!pending&&p==='youart'&&(videoPage||audioPage||plan.length)){
+  if(medium==='image'&&plan.length&&detailFor(model)?.options.input_fidelity?.includes('high'))params.fields.input_fidelity='high'
   sentPrompt=musePrompt(model,normalizeMentions(prompt,plan),plan,master)
-  if(sentPrompt.length>Math.min(limit,detailFor(model)?.specs.prompt?.max_length||limit))return dialog('Prompt too long','Shorten the prompt to leave space for reference instructions.')
+  if(sentPrompt.length>Math.min(medium==='image'?100000:limit,detailFor(model)?.specs.prompt?.max_length||100000))return dialog('Prompt too long','Shorten the prompt to leave space for reference instructions.')
  }
  if(!confirmed&&!pending&&(((videoPage||audioPage)&&p!=='youart')||unsupported.length||(!videoPage&&!audioPage&&plan.length))){
   const lines=[]
@@ -960,10 +978,10 @@ async function generateMedia(index=1,confirmed=false){
     currentProgress.textContent='Uploading original references…'
     params.inputs=await uploadInputs(key,plan)
     if(!currentProgress?.isConnected)return
-    if(keyFor(p)!==key||providerFor(medium)!==p||modelFor(p,medium)!==model||plan.length!==attachments.size||plan.some(x=>attachments.get(x.tag)!==x.entry||x.entry.field!==x.selectedRole))throw Error('References or model changed while uploading. Review them and generate again. No job was submitted.')
+    if(keyFor(p)!==key||providerFor(medium)!==p||modelFor(p,medium)!==model||videoPage&&(audioMaster(model)!==master||JSON.stringify(collectVideoFields(model,detailFor(model)))!==JSON.stringify(actual))||plan.length!==attachments.size||plan.some(x=>attachments.get(x.tag)!==x.entry||x.entry.field!==x.selectedRole))throw Error('References or model changed while uploading. Review them and generate again. No job was submitted.')
    }
    currentProgress.textContent=pending?'Checking previous job…':'Submitting…'
-   result=await runYouArt(key,{model,prompt:sentPrompt,ratio,duration,...params,...(master?{masterUrl:params.inputs.audio[0]}:{})})
+   result=await runYouArt(key,{model,prompt:sentPrompt,ratio,duration,...params,...(master?{masterUrl:params.inputs[plan.find(x=>x.entry===master).field][0]}:{})})
    if(result&&master)result.masterFile=master.file
   }else if(videoPage)result=await compatibleVideo(p,key,model,prompt,ratio,duration)
   else if(p==='openai')result=await providerCall('generate',key,{model,prompt,size,...params})
@@ -1260,56 +1278,79 @@ if(draft){
  sessionStorage.removeItem('draft:'+path)
 }
 const attachments=new Map()
-const museOptions={strong:true,original:true}
-const museModel=id=>/^(MuseVideo2Generate|muse-video-2)$/i.test(id)
+const museOptions={original:true}
+const museModel=id=>/^(MuseVideo2(?:Generate|VideoEdit|VideoExtend)|muse-video-2(?:-edit|-extend)?)$/i.test(id)
+const omniModel=id=>/^Seedance.*OmniReferenceGenerate$|^seedance-.*omni/i.test(id)
+const drivenModel=id=>/^(LtxV25VideoGenerate|ltx-2-5)$/i.test(id)
+const omniFor=id=>/^Seedance(?:Pro|Flash)2[56]VideoGenerate$/.test(id)?id.replace('VideoGenerate','OmniReferenceGenerate'):null
+function speechReference(id){
+ if(museModel(id)||omniModel(id))return true
+ const detail=detailFor(id)
+ return !!detail?.fields.includes('audio')&&!!detail.specs.duration
+}
 function audioMaster(id){
- if(!videoPage||!museModel(id)||!museOptions.original)return null
+ if(!videoPage||!(drivenModel(id)||museOptions.original&&speechReference(id)))return null
  const clips=[...attachments.values()].filter(x=>x.type==='audio')
  return clips.length===1?clips[0]:null
+}
+function fitSeconds(detail,seconds){
+ const choices=(detail?.options.duration||[]).map(Number).filter(n=>n>0).sort((a,b)=>a-b)
+ if(choices.length)return choices.find(n=>n>=seconds-0.001)
+ const spec=detail?.specs.duration
+ if(spec&&Number.isFinite(spec.max)&&seconds<=spec.max)return Math.max(spec.min||1,Math.ceil(seconds-0.001))
 }
 function matchAudioDuration(){
  const id=modelId(),clip=audioMaster(id),detail=detailFor(id)
  if(!clip?.duration||providerFor(medium)!=='youart'||!detail)return
- const seconds=detail.options.duration?.map(Number).sort((a,b)=>a-b).find(n=>n>=clip.duration-0.001)
+ const seconds=fitSeconds(detail,clip.duration)
  if(!seconds)return
  changeNativeField(id,'duration',detail,String(seconds))
  renderVideoConfig(true)
 }
 function museControls(id,parent){
- if(!videoPage||!museModel(id)||!attachments.size)return
+ if(!videoPage||!attachments.size)return
  const refs=[...attachments.values()],clips=refs.filter(x=>x.type==='audio')
+ if(!clips.length||!speechReference(id))return
  const panel=node('div','muse-options')
- function option(key,label){
-  const wrap=node('label'),input=node('input')
-  input.type='checkbox';input.checked=museOptions[key]
-  input.onchange=()=>{museOptions[key]=input.checked;if(key==='original')matchAudioDuration();renderReferenceControls();refreshPrice()}
-  wrap.append(input,node('span','',label));panel.append(wrap)
- }
- if(refs.some(x=>x.type==='image'))option('strong','Strong visual references')
  if(clips.length===1){
-  option('original','Sync to original audio')
   const clip=clips[0],duration=clip.duration
-  let hint='Use this clip as a sound reference only.'
-  if(museOptions.original){
-   hint=clip.unreadable?'Cannot read this recording. Try a WAV or MP3.':!duration?'Reading audio length…':duration>30.001?'Muse 2 supports up to 30 s. Choose a shorter clip.':
-    duration.toFixed(2)+' s from 0:00 · Original audio in MOV. MP4 keeps Muse audio.'
-   if(duration&&duration<=30.001&&Number(collectVideoFields(id,detailFor(id),true).duration)<duration-0.001){
-    const fit=node('button','studio-template','Match duration')
-    fit.type='button';fit.onclick=e=>{e.stopPropagation();matchAudioDuration()};panel.append(fit)
+  if(!drivenModel(id)){
+   const wrap=node('label'),input=node('input')
+   input.type='checkbox';input.checked=museOptions.original
+   input.onchange=()=>{museOptions.original=input.checked;matchAudioDuration();renderReferenceControls();refreshPrice()}
+   wrap.append(input,node('span','','Match speech timing'));panel.append(wrap)
+  }
+  let hint='Sound reference only'
+  if(audioMaster(id)){
+   hint=clip.unreadable?'Cannot read this recording. Try WAV or MP3.':!duration?'Reading audio length…':
+    !fitSeconds(detailFor(id),duration)?'Recording exceeds the available durations.':
+    duration.toFixed(2)+' s · '+(drivenModel(id)?'Audio drives lip motion.':'Voice reference. Exact mouth movement may vary.')
+   if(!drivenModel(id)&&duration>=2&&duration<=20&&!refs.some(x=>x.type==='video')&&refs.length<=2&&publishedModels.has('LtxV25VideoGenerate')){
+    const switcher=node('button','studio-template','Use audio-driven LTX 2.5')
+    switcher.type='button';switcher.onclick=e=>{
+     e.stopPropagation()
+     const target='LtxV25VideoGenerate',ratio=collectVideoFields(id,detailFor(id),true).aspect_ratio
+     videoValues.set(target,{quality:duration>10?'fast':'pro',resolution:'1080p',aspect_ratio:['16:9','9:16'].includes(ratio)?ratio:'auto',generate_audio:true})
+     useModel('youart',target)
+    }
+    panel.append(switcher)
    }
   }
   panel.append(node('span','',hint))
- }else if(clips.length>1)panel.append(node('span','','Multiple audio references. Keep one recording for original audio sync.'))
+ }else panel.append(node('span','','Multiple sound references. Use one recording to match speech timing.'))
  parent.append(panel);parent.hidden=false
 }
 function musePrompt(id,prompt,plan,master){
- if(!videoPage||!museModel(id)||!plan.length)return prompt
- const notes=[]
- if(museOptions.strong&&plan.some(x=>x.type==='image'&&x.field==='image')){
-  const tags=plan.filter(x=>x.field==='image').map((_,i)=>'@Image'+(i+1))
-  notes.push('Use '+tags.join(', ')+' in the roles described. Keep faces, clothing, product geometry, logos, colors and locations consistent with their respective references across shots. Do not blend identities.')
+ if(audioPage||!plan.length)return prompt
+ const notes=[],images=plan.filter(x=>x.type==='image')
+ if(images.length){
+  const tags=images.map((_,i)=>'@Image'+(i+1))
+  notes.push('Use '+tags.join(', ')+' for their specified roles. Preserve each subject’s identity, features, clothing, product shape, colors, logo and lettering unless explicitly changed. Keep distinct subjects separate.')
  }
- if(master)notes.push('Use @Audio1 as the master timeline from 00:00. Preserve the original speech, language, voice, pace, pauses and sounds. Synchronize visible speech to each syllable and movement to the recording. No added dialogue, time stretching or leading silence.')
+ if(videoPage&&plan.some(x=>x.type==='video')&&(museModel(id)||omniModel(id))){
+  notes.push('Follow the referenced footage for action, framing, camera movement and timing except for the requested changes.')
+ }
+ if(master&&!drivenModel(id))notes.push('Use @Audio1 as the master timeline from 00:00. Use the recording itself as the only dialogue. Preserve its language, voice, words, pace, silence and breaths. Match the visible speaker’s mouth to every phoneme, close the lips during pauses, and keep the mouth visible. No dubbing, extra speech, time stretching or added lead-in. Hold silently after the recording ends.')
  return notes.length?prompt+'\n\n'+notes.join('\n'):prompt
 }
 let tray
@@ -1337,14 +1378,24 @@ function references(b,replace=false){
  const input=node('input')
  input.type='file';input.multiple=true
  const detail=detailFor(modelId()),mime={image:'image/png,image/jpeg,image/webp',video:'video/mp4,video/quicktime',audio:'audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/flac,audio/ogg,.wav,.mp3,.m4a,.aac,.flac,.ogg'}
- const supported=['image','video','audio'].filter(t=>referenceFields(detail,t).length)
+ const omni=videoPage&&providerFor(medium)==='youart'&&omniFor(modelId())
+ const supported=medium==='image'?['image']:['image','video','audio'].filter(t=>referenceFields(detail,t).length||omni)
  input.accept=supported.length?supported.map(t=>mime[t]).join(','):'image/png,image/jpeg,image/webp,video/mp4,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/flac,audio/ogg'
  input.onchange=()=>{
+  if(omni&&modelId()&&omni===omniFor(modelId())&&[...input.files].some(f=>/^(audio|video)\//.test(f.type)||/\.(mp3|wav|m4a|ogg|flac|aac|mov|mp4)$/i.test(f.name))){
+   const old=collectVideoFields(modelId(),detailFor(modelId()),true)
+   const next=detailFor(omni)
+   if(!next)return dialog('References unavailable','Refresh the model list before adding audio.')
+   if([...attachments.values()].some(x=>frameFields.has(x.field)))return dialog('Frame roles selected','Set frame roles to Auto before switching to Omni references.')
+   videoValues.set(omni,Object.fromEntries(Object.entries(old).filter(([k,v])=>next.specs[k]&&(!next.options[k]?.length||next.options[k].includes(String(v))))))
+   useModel('youart',omni)
+  }
+  const selected=detailFor(modelId())
   for(const file of input.files){
    if(file.size>50*1024*1024||attachments.size>=(videoPage?70:audioPage?6:14))return dialog('Reference limit','Choose files within the model’s reference limits, each up to 50 MB.')
    const mimeType=file.type||({'png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg','webp':'image/webp','mp4':'video/mp4','mov':'video/quicktime','mp3':'audio/mpeg','wav':'audio/wav','m4a':'audio/mp4','aac':'audio/aac','flac':'audio/flac','ogg':'audio/ogg'})[file.name.split('.').pop().toLowerCase()]||'';const type=mimeType.split('/')[0]
    if(!['image','video','audio'].includes(type)){dialog('Unsupported file','Could not attach '+file.name+'. Choose an image, video or audio file.');continue}
-   if((videoPage||audioPage)&&detail&&!referenceFields(detail,type).length){dialog('Reference type unsupported','Choose a model that supports '+type+' references.');continue}
+   if(medium==='image'&&type!=='image'||(videoPage||audioPage)&&selected&&!referenceFields(selected,type).length){dialog('Reference type unsupported','Choose a model that supports '+type+' references.');continue}
    let n=1,tag
    do{tag='@'+type[0].toUpperCase()+type.slice(1)+n++}while(attachments.has(tag))
    const entry={file,type,mimeType,field:null,url:null,duration:null,previewUrl:null};attachments.set(tag,entry)
@@ -1367,9 +1418,18 @@ function references(b,replace=false){
    const name=node('button','',tag),remove=node('button','','×')
    name.type=remove.type='button';name.title=file.name;remove.ariaLabel='Remove '+tag
    name.onclick=e=>{e.stopPropagation();insertMention(tag)}
-   remove.onclick=e=>{e.stopPropagation();preview.querySelector('audio')?.pause();preview.remove();if(entry.previewUrl)URL.revokeObjectURL(entry.previewUrl);attachments.delete(tag);tray.hidden=!attachments.size;matchAudioDuration();renderReferenceControls();refreshPrice()}
+   remove.onclick=e=>{e.stopPropagation();preview.querySelector('audio')?.pause();preview.remove();if(entry.previewUrl)URL.revokeObjectURL(entry.previewUrl);attachments.delete(tag)
+    if(!audioPage){
+     const previous=editor.value??editor.innerText
+     const cleaned=previous.replace(new RegExp(tag.replace(/(\d+)$/, '\\s*$1')+'\\b','gi'),'')
+     if(previous!==cleaned){
+      if(editor.tagName==='TEXTAREA')editor.value=cleaned;else editor.innerText=cleaned
+      editor.dispatchEvent(new Event('input',{bubbles:true}))
+     }
+    }
+    tray.hidden=!attachments.size;matchAudioDuration();renderReferenceControls();refreshPrice()}
    const meta=node('div','ref-meta');meta.append(node('span','ref-filename',file.name),node('small','ref-state','Local original'));entry.preview=preview;entry.meta=meta;preview.append(meta,name,remove);tray.hidden=false;tray.append(preview)
-   if(replace||!new RegExp(tag+'\\b','i').test(editor.value??editor.innerText))insertMention(tag,replace)
+   if(replace||!new RegExp(tag+'\\b','i').test(canonicalTags(editor.value??editor.innerText)))insertMention(tag,replace)
    replace=false;renderReferenceControls();refreshPrice()
   }
  }
@@ -1377,9 +1437,9 @@ function references(b,replace=false){
 }
 function setupMentions(){
  tray=node('div','ref-tray')
- const area=q('[data-slot=composer-body]',composer)||q('[data-slot=composer-media-field]',composer)||composer
+ const area=videoPage&&q('[data-slot=composer-media-field]',composer)||q('[data-slot=composer-body]',composer)||composer
  tray.hidden=true
- area.prepend(tray)
+ if(videoPage&&area.matches('[data-slot=composer-media-field]'))area.after(tray);else area.prepend(tray)
  for(const b of all('button[aria-label]',composer)){
   if(['Add reference','References','Add references'].includes(b.ariaLabel))b.onclick=e=>{e.stopPropagation();references(b)}
   if(b.ariaLabel==='Elements')b.onclick=e=>{e.stopPropagation();mentionMenu(b)}
@@ -1399,7 +1459,7 @@ function fieldLimit(id,field,type,detail){
  return spec?.maxItems||spec?.max_items||spec?.max_count||(id==='SeedAudio10Generate'?(type==='image'?1:3):id==='SeedAudio15StudioGenerate'?(type==='audio'?6:1):/SeedanceFlash(?:25|26)Omni/i.test(id)?(type==='image'?10:5):/SeedancePro(?:25|26)Omni/i.test(id)?(type==='image'?30:10):/HappyWanOmni/i.test(id)?(type==='image'?50:10):frameFields.has(field)?1:field==='keyframe'?10:/muse/i.test(id)?(type==='image'?20:5):/klingv40reference/i.test(id)?(type==='image'?10:type==='video'?5:3):null)
 }
 function canonicalTags(prompt){
- return prompt.replace(/@(image|video|audio)(\d+)\b/gi,(_,t,n)=>'@'+t[0].toUpperCase()+t.slice(1).toLowerCase()+n)
+ return prompt.replace(/@(image|video|audio)\s*(\d+)\b/gi,(_,t,n)=>'@'+t[0].toUpperCase()+t.slice(1).toLowerCase()+n)
 }
 function referencePlan(id,prompt){
  prompt=canonicalTags(prompt)
@@ -1417,7 +1477,7 @@ function referencePlan(id,prompt){
   const direct=available.find(f=>!frameFields.has(f)&&!/^keyframe/.test(f))
   let field=item.field&&available.includes(item.field)?item.field:null
   if(!field)field=direct||available.find(f=>frameFields.has(f)&&!used[f])||available.find(f=>/^keyframe/.test(f))
-  if(!field&&!detail?.fields?.length&&!videoPage)field=item.type
+  if(!field&&!detail?.fields?.length&&!videoPage&&(audioPage||nanoModel(id)||gptModel(id)))field=item.type
   if(!field)throw Error('This model does not accept '+tag+' with these inputs. Choose a reference-capable model or remove the extra file.')
   used[field]=(used[field]||0)+1
   const limit=fieldLimit(id,field,item.type,detail)
@@ -1428,6 +1488,11 @@ function referencePlan(id,prompt){
 }
 function validateVideoInputs(id,fields,plan){
  if(!fields||!(videoPage||audioPage))return
+ if(/^LtxV25VideoGenerate$|^ltx-2-5$/i.test(id)){
+  const clips=plan.filter(x=>x.type==='audio')
+  if(clips.length>1||clips.length&&plan.some(x=>x.field==='end_frame'))throw Error('Use a single recording without an end frame for LTX audio-driven video.')
+  if(fields.quality==='pro'&&(Number(fields.duration)>10||parseInt(fields.resolution)>1080))throw Error('Use Fast for LTX clips over 10 seconds or above 1080p.')
+ }
  const detail=detailFor(id),present=new Set(plan.map(x=>x.field))
  for(const spec of detail?.inputSpecs||[])if(spec.required&&!present.has(spec.name))throw Error('Add the required '+spec.name.replaceAll('_',' ')+'.')
  if(id==='SeedAudio10Generate'&&present.has('image')&&present.has('audio'))throw Error('Seed Audio 1.0 accepts either one image or up to three audio references, not both.')
@@ -1435,8 +1500,47 @@ function validateVideoInputs(id,fields,plan){
  if(id==='SeedAudio15StudioGenerate'&&fields.mode==='separation'&&!present.has('audio'))throw Error('Separation requires a source audio file.')
  if(id==='SeedAudio15StudioGenerate'&&fields.mode==='generate'&&present.has('video'))throw Error('Use dubbing or translation for a video reference.')
  if(/^(MuseVideo2Generate|muse-video-2)$/i.test(id)&&present.has('first_frame')&&(present.has('image')||present.has('audio')))throw Error('Muse Video 2 supports either a first frame or image/audio references, not both.')
- if(/Seedance/i.test(id)&&fields.aspect_ratio==='auto'&&!present.has('first_frame'))throw Error('Auto aspect ratio requires a first frame for this Seedance model.')
+ if(/Seedance/i.test(id)&&!(/omni/i.test(id))&&fields.aspect_ratio==='auto'&&!present.has('first_frame'))throw Error('Auto aspect ratio requires a first frame for this Seedance model.')
  if(present.has('end_frame')&&!present.has('first_frame')&&!present.has('start_frame'))throw Error('Add the first/start frame before the end frame.')
+}
+// The captured tabs used to change only a label. Resolve each mode to a real schema.
+function videoModes(id){
+ const field=q('[data-slot=composer-media-field]',composer)
+ if(!field)return
+ const tabs=q('.reference-modes,[role=tablist]',composer)
+ const muse=museModel(id),seed=/^Seedance(?:Pro|Flash)2[56](?:VideoGenerate|OmniReferenceGenerate|VideoExtend)$/.test(id)
+ const extend=/Extend$/i.test(id),edit=/VideoEdit$/i.test(id)
+ const items=muse?[['References','MuseVideo2Generate'],['Edit video','MuseVideo2VideoEdit'],['Extend video','MuseVideo2VideoExtend']]:
+  seed?[['References',omniFor(id)||(extend?'SeedancePro26OmniReferenceGenerate':id)],['Frames',extend?'SeedancePro26VideoGenerate':id.replace('OmniReferenceGenerate','VideoGenerate')],['Extend video',/Pro26/.test(id)?'SeedancePro26VideoExtend':null]]:[]
+ const modes=items.filter(([,target])=>target&&publishedModels.has(target))
+ if(!tabs||!modes.length){
+  if(tabs)tabs.hidden=true
+  field.dataset.extend='false'
+  for(const el of all('span',field))if(!el.children.length&&/^(Video to extend|Video to edit|Key frames)$/.test(text(el)))el.textContent='References'
+  return
+ }
+ tabs.hidden=false
+ tabs.classList.add('reference-modes')
+ tabs.setAttribute('role','group')
+ tabs.setAttribute('aria-label','Video input mode')
+ tabs.replaceChildren()
+ for(const [label,target] of modes){
+  const b=node('button','',label)
+  b.type='button';b.setAttribute('aria-pressed',String(id===target))
+  b.onclick=e=>{
+   e.stopPropagation()
+   if(target===id||busy)return
+   const next=detailFor(target),old=collectVideoFields(id,detailFor(id),true)
+   const values=videoValues.get(target)||{}
+   for(const k of ['duration','resolution','aspect_ratio'])if(next.options[k]?.includes(String(old[k])))values[k]=old[k]
+   videoValues.set(target,values)
+   for(const entry of attachments.values())if(!next.fields.includes(entry.field))entry.field=null
+   useModel('youart',target)
+  }
+  tabs.append(b)
+ }
+ field.dataset.extend=String(extend)
+ for(const el of all('span',field))if(!el.children.length&&/^(References|Video to extend|Video to edit|Source video|Key frames)$/.test(text(el)))el.textContent=extend?'Video to extend':edit?'Video to edit':omniFor(id)?'Key frames':'References'
 }
 function renderReferenceControls(){
  if(!(videoPage||audioPage)||!videoReferenceInfo)return
@@ -1447,7 +1551,12 @@ function renderReferenceControls(){
  videoReferenceInfo.textContent=refLabel?'':inputNames.length?inputNames.join(' · '):active?'No references for this model':''
  videoReferenceInfo.hidden=!videoReferenceInfo.textContent
  if(active)museControls(modelId(),videoReferenceInfo)
- const related={SeedancePro26VideoGenerate:'SeedancePro26OmniReferenceGenerate',SeedanceFlash26VideoGenerate:'SeedanceFlash26OmniReferenceGenerate',SeedancePro25VideoGenerate:'SeedancePro25OmniReferenceGenerate',SeedanceFlash25VideoGenerate:'SeedanceFlash25OmniReferenceGenerate',HappyWanVideoGenerate:'HappyWanOmniReferenceGenerate',KlingV40VideoGenerate:'KlingV40ReferenceGenerate'}[modelId()]
+ if(videoPage){
+  videoModes(active?modelId():'')
+  const reset=q('.reset-references',composer)
+  if(reset){reset.hidden=!attachments.size;reset.disabled=busy}
+ }
+ const related={HappyWanVideoGenerate:'HappyWanOmniReferenceGenerate',KlingV40VideoGenerate:'KlingV40ReferenceGenerate'}[modelId()]
  if(active&&related&&publishedModels.has(related)){const button=node('button','studio-template ref-switch','Use '+nameFor('youart','video',related)+' for multiple references');button.type='button';button.onclick=e=>{e.stopPropagation();useModel('youart',related)};videoReferenceInfo.append(button);videoReferenceInfo.hidden=false}
  for(const [tag,item] of attachments){
   if(!item.meta)continue
@@ -1659,13 +1768,14 @@ function matchingPrice(rows,fields,refs){
  const hasVideo=refs.some(x=>x.type==='video'),norm=x=>String(x||'').toLowerCase().trim()
  const rateRows=rows.filter(x=>Number.isFinite(Number(x.usd??x.api_usd))&&(x.usd??x.api_usd)!=null)
  const variable=rateRows.some(x=>/video input|billed s/i.test((x.option||'')+' '+x.unit))
- const candidates=variable?rateRows.filter(x=>/video input|billed s/i.test((x.option||'')+' '+x.unit)===hasVideo):rateRows
+ let candidates=variable?rateRows.filter(x=>/video input|billed s/i.test((x.option||'')+' '+x.unit)===hasVideo):rateRows
+ if(candidates.some(x=>/audio input/i.test(x.option)))candidates=candidates.filter(x=>/audio input/i.test(x.option)===refs.some(r=>r.type==='audio'))
  const audio=fields.sound??fields.generate_audio??fields.enable_audio
  const res=norm(fields.draft===true?'480p':fields.resolution),quality=norm(fields.quality)
  const matches=candidates.filter(x=>{
   const opt=norm(x.option).replace(/\s*\+\s*video input/g,'')
   const parts=opt.split(/\s*·\s*/).filter(Boolean)
-  return parts.every(t=>t==='standard'&&(!quality||quality==='standard')||t===res||t===quality||t==='audio on'&&audio===true||t==='audio off'&&audio===false)
+  return parts.every(t=>t==='audio input'||t==='standard'&&(!quality||quality==='standard')||t===res||t===quality||t==='audio on'&&audio===true||t==='audio off'&&audio===false)
  })
  const rowsToUse=matches.length?matches:candidates.length===1&&!candidates[0].option?candidates:[]
  if(rowsToUse.length===0)return null
@@ -1678,7 +1788,7 @@ function estimateVideoCost(rows,fields,refs){
  if(!row)return null
  const rate=Number(row.usd??row.api_usd),unit=row.unit||''
  if(/\/\s*(gen|run)/i.test(unit))return {total:rate,rate,unit:'generation'}
- const seconds=Number(fields.duration)
+ const seconds=/audio input/i.test(row.option)?refs.find(x=>x.type==='audio')?.duration:Number(fields.duration)
  if(!Number.isFinite(seconds)||seconds<=0)return {rate,unit:/billed s/i.test(unit)?'billed second':'second',variable:true}
  if(/billed s/i.test(unit)){
   const video=refs.filter(x=>x.type==='video')
@@ -1742,6 +1852,17 @@ function modelFieldMenu(button,id,name,detail){
  closeChoices()
  const menu=node('div','local-choices native-setting-menu');menu.setAttribute('role','menu');menu.ariaLabel=button.ariaLabel
  button.setAttribute('aria-expanded','true');menu.cleanup=()=>button.setAttribute('aria-expanded','false')
+ if(name==='aspect_ratio')menu.classList.add('ratio-options')
+ if(name==='duration'&&options.length>7&&options.every((v,i)=>Number(v)>0&&(!i||Number(v)>Number(options[i-1])))){
+  const output=node('strong','','Total duration · '+current+'s'),slider=node('input'),ticks=node('div','duration-labels')
+  slider.type='range';slider.min=0;slider.max=options.length-1;slider.step=1;slider.value=Math.max(0,options.indexOf(String(current)))
+  slider.ariaLabel='Total duration'
+  const display=()=>{slider.setAttribute('aria-valuetext',options[slider.value]+' seconds');output.textContent='Total duration · '+options[slider.value]+'s'}
+  slider.oninput=display;display()
+  slider.onchange=()=>{changeNativeField(id,name,detail,options[slider.value]);renderVideoConfig(true);refreshPrice()}
+  for(const v of options.filter((v,i)=>!i||i===options.length-1||Number(v)%5===0))ticks.append(node('span','',v))
+  menu.setAttribute('role','group');menu.append(output,slider,ticks);positionPanel(button,menu);slider.focus();return
+ }
  for(const v of options){
   const row=node('button','native-setting-option');row.type='button';row.setAttribute('role','menuitemradio');row.setAttribute('aria-checked',String(String(current)===String(v)))
   row.append(node('span','',displayField(name,v)),node('span','native-option-check',String(current)===String(v)?'✓':''))
@@ -1891,6 +2012,15 @@ function mountVideoExtras(){
  })}
  if(videoPage)refTools.append(templates)
  refTools.append(videoUploadButton)
+ if(videoPage){
+  const reset=node('button','studio-template reset-references','Reset')
+  reset.type='button';reset.hidden=true;reset.ariaLabel='Reset references'
+  reset.onclick=e=>{
+   e.stopPropagation()
+   if(!busy)for(const b of all('button[aria-label^="Remove @"]',tray))b.click()
+  }
+  refTools.append(reset)
+ }
  const mediaField=videoPage&&q('[data-slot=composer-media-field]',composer)
  if(mediaField&&mediaField.parentElement){mediaField.after(refTools);refTools.after(videoReferenceInfo)}else mount(refTools)
  const defaultGrid=videoPage&&q('fieldset.studio-settings-card',composer)
@@ -1911,9 +2041,9 @@ function applyModelQuery(){
  const names={'nano-banana-3':'Nano Banana 3','nano-banana-2-1':'Nano Banana 2.1','soul-v2':'Higgsfield Soul 2.0','soul-cinematic':'Higgsfield Soul Cinema','muse_image_2_0':'Muse Image 2.0','seedance-2-6':'Seedance 2.6','seedance_2_5':'Seedance 2.5','genkai':'Genkai','genjutsu':'Genjutsu','muse_video_2_0':'Muse Video 2','kling_4_5_preview':'Kling 4.5','happy-wan':'Happy Wan','happy_wan':'Happy Wan','flux_3_1_video':'FLUX 3.1 Video','seed_audio_1_5':'Seed Audio 1.5','seed_audio':'Seed Audio 1.0','elevenlabs_v4':'Eleven v4','elevenlabs_v4_turbo':'Eleven v4 Turbo','qwen_audio':'Qwen Audio 3.0','minimax':'MiniMax Speech 2.8 HD','seed_speech':'Seed Speech'}
  const next=names[params.get('model')||params.get('audioModel')]
  if(!next)return
- if((path==='/ai/image'||videoPage)&&providerFor(medium)==='youart'&&!catalogs.youart){
+ if((path==='/ai/image'||videoPage)&&providerFor(medium)==='youart'){
   const entry=Object.entries(presets.youart[medium]).find(([,name])=>name===next)
-  if(entry)tab.setItem(modelKey('youart',medium),entry[0])
+  if(entry&&(!catalogs.youart||rowsFor('youart',medium).some(row=>row.id===entry[0])))tab.setItem(modelKey('youart',medium),entry[0])
  }
  for(const el of all('main span,main div,main h2,main h3')){
   if(!el.children.length&&['Seedance 2.5','Nano Banana 3','GPT Image 2','Seed Audio 1.0'].includes(text(el)))el.textContent=next
@@ -1922,4 +2052,4 @@ function applyModelQuery(){
 applyModelQuery()
 mountEditor()
 if(videoPage||audioPage){try{const p=JSON.parse(tab.getItem(pendingName())||'null');if(p?.id&&keyFor('youart')&&providerFor(medium)==='youart')setTimeout(()=>{if(!busy)generateMedia(1,true)},500)}catch{}}
-if(videoPage||audioPage)publishedReady.then(()=>{const params=new URLSearchParams(location.search||route.split('?')[1]);const id=params.get('model')||params.get('audioModel');const aliases={seed_audio:'SeedAudio10Generate',seed_audio_1_5:'SeedAudio15StudioGenerate',muse_video_2_0:'MuseVideo2Generate','seedance_2_5':'SeedancePro25VideoGenerate','seedance-2-6':'SeedancePro26VideoGenerate','kling_4_5_preview':'KlingV45PreviewVideoGenerate','happy-wan':'HappyWanVideoGenerate','happy_wan':'HappyWanVideoGenerate'};if(id&&publishedModels.has(aliases[id]))useModel('youart',aliases[id]);else if(id){const guesses={'seedance-2-6':'Seedance 2.6','kling_4_5_preview':'Kling 4.5','flux_3_1_video':'FLUX 3.1 Video'};const name=guesses[id];if(name){const found=[...publishedModels.values()].find(m=>m.name===name||m.name===name+' Pro');if(found)useModel('youart',found.id)}}})
+if(videoPage||audioPage)publishedReady.then(()=>{const params=new URLSearchParams(location.search||route.split('?')[1]);const id=params.get('model')||params.get('audioModel');const aliases={seed_audio:'SeedAudio10Generate',seed_audio_1_5:'SeedAudio15StudioGenerate',muse_video_2_0:'MuseVideo2Generate','seedance_2_5':'SeedancePro25OmniReferenceGenerate','seedance-2-5':'SeedancePro25OmniReferenceGenerate','seedance-2-6':'SeedancePro26OmniReferenceGenerate','kling_4_5_preview':'KlingV45PreviewVideoGenerate','happy-wan':'HappyWanVideoGenerate','happy_wan':'HappyWanVideoGenerate'};if(id&&publishedModels.has(aliases[id]))useModel('youart',aliases[id]);else if(id){const guesses={'seedance-2-6':'Seedance 2.6','kling_4_5_preview':'Kling 4.5','flux_3_1_video':'FLUX 3.1 Video'};const name=guesses[id];if(name){const found=[...publishedModels.values()].find(m=>m.name===name||m.name===name+' Pro');if(found)useModel('youart',found.id)}}})

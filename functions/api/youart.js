@@ -80,7 +80,7 @@ export async function onRequestPost({request}) {
       }
     }
     // Only permit known scalar parameters from the selected model's schema.
-    const allowed=['aspect_ratio','duration','resolution','sound','generate_audio','quality','output_format','thinking_level']
+    const allowed=['aspect_ratio','duration','resolution','sound','generate_audio','quality','output_format','thinking_level','input_fidelity']
     for(const key of data.schemaVideo===true?[]:allowed){
       const val=data.fields?.[key]
       if(typeof val==='boolean'||typeof val==='string'&&/^[a-zA-Z0-9_.:-]{1,32}$/.test(val))params[key]=val
@@ -98,7 +98,17 @@ export async function onRequestPost({request}) {
     }
     if(/^(MuseVideo2Generate|muse-video-2)$/i.test(data.model)){
       if(inputs.first_frame?.length&&(inputs.image?.length||inputs.audio?.length))return reply({error:'Use first frame or references separately.'},400)
-      if(data.masterUrl&&(!inputs.audio||inputs.audio.length!==1||inputs.audio[0]!==data.masterUrl))return reply({error:'Original audio is missing. Attach the recording again.'},400)
+    }
+    if(data.masterUrl){
+      const tracks=['audio','audios','reference_audio','reference_audios'].flatMap(k=>inputs[k]||[])
+      if(tracks.length!==1||tracks[0]!==data.masterUrl)return reply({error:'Original audio is missing. Attach the recording again.'},400)
+      if([params.generate_audio,params.sound,params.enable_audio].includes(false))return reply({error:'Audio must be enabled to match speech.'},400)
+      if(/^Seedance(?:Flash|Pro)2[56]OmniReferenceGenerate$/i.test(data.model))params.generate_audio=true
+      if(data.model==='LtxV25VideoGenerate'){
+        // Audio determines the length rather than the text-to-video duration selector.
+        delete params.duration
+        params.generate_audio=true
+      }
     }
     options.method='POST'
     options.headers['Content-Type']='application/json'
