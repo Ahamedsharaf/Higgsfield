@@ -33,7 +33,9 @@ const box=node('dialog','preview-box')
 document.body.append(box)
 function clearDialog(){
  const url=box.classList.contains('gallery-preview')?null:q('a[download]',box)?.href
- box.classList.remove('gallery-preview')
+ for(const thumb of all('[data-preview-url]',box))URL.revokeObjectURL(thumb.dataset.previewUrl)
+ box.classList.remove('gallery-preview','asset-inspector')
+ box.removeAttribute('aria-label')
  if(url?.startsWith('blob:'))URL.revokeObjectURL(url)
  box.replaceChildren()
 }
@@ -850,7 +852,7 @@ async function restoreHistory(){
    if(all('[data-history-id]').some(c=>c.dataset.historyId===row.id))continue
    const card=canvasCard(row.prompt,row.ratio)
    card.dataset.historyId=row.id;card.dataset.favorite=String(!!row.favorite)
-   renderSavedResult(card,row.result,row.label,row.prompt)
+   renderSavedResult(card,row.result,row.label,row.prompt,row)
    card.classList.remove('loading')
    if(!row.result.blob&&row.result.original&&!videoPage)recoverRemoteResult(card,row)
    archiveOutputs(card,row.result)
@@ -864,7 +866,7 @@ async function recoverRemoteResult(card,row){
   if(!card.isConnected)return
   row.result.blob=blob
   await persistPatch(card,r=>{r.result.blob=blob})
-  renderSavedResult(card,row.result,row.label,row.prompt)
+  renderSavedResult(card,row.result,row.label,row.prompt,row)
  }catch{historyWarning(card,'Original file is not saved locally; the provider link may have expired.')}
 }
 const activeRuns=new Set()
@@ -1032,51 +1034,129 @@ function showVideoResult(card,result,label){
  }
  preview()
 }
-function imageActions(card,media,tools,remove,prompt,source){
+let toastTimeout
+function studioToast(message){
+ let toast=q('.studio-toast')
+ if(!toast){toast=node('div','studio-toast');toast.setAttribute('role','status');document.body.append(toast)}
+ toast.textContent=message;toast.hidden=false
+ clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>{toast.hidden=true},3200)
+}
+function applyImageRecipe(record,prompt){
+ const recipe=record.recipe
+ if(recipe){
+  if(Object.hasOwn(providerNames,recipe.provider)&&recipe.model)useModel(recipe.provider,recipe.model)
+  for(const [label,value] of Object.entries(recipe.settings||{}))if(Object.hasOwn(settings,label)&&settingValues(label)?.includes(value))setSetting(label,value)
+  for(const item of [...attachments.values()])item.preview?.querySelector('button[aria-label^="Remove "]')?.click()
+  if(recipe.references?.length){
+   references(null,false,recipe.references.map(x=>x.file),{insert:false,tags:recipe.references.map(x=>x.tag)})
+   for(const ref of recipe.references)if(attachments.has(ref.tag))attachments.get(ref.tag).field=ref.field
+  }
+ }else if(record.ratio&&settingValues('Aspect ratio')?.includes(record.ratio))setSetting('Aspect ratio',record.ratio)
+ if(editor.tagName==='TEXTAREA')editor.value=prompt
+ else editor.textContent=prompt
+ editor.dispatchEvent(new Event('input',{bubbles:true}));refreshControls()
+ editor.focus()
+ studioToast(recipe?'Prompt and saved setup restored':'Prompt restored · older image has no saved setup')
+}
+function imageActions(card,media,tools,remove,prompt,source,record){
  card.classList.add('photo-result')
  const caption=q('span',tools),download=q('a[download]',tools)
- const control=(name,fn)=>{
-  const b=node('button','gallery-btn',name)
+ const control=(name,fn,cls='gallery-btn')=>{
+  const b=node('button',cls,name)
   b.type='button';b.onclick=e=>{e.stopPropagation();fn(b)}
   return b
  }
  const produce=async (animate,btn)=>{
   btn.disabled=true
   try{
-   const blob=source||new Blob([Uint8Array.from(atob(media.src.split(',')[1]),c=>c.charCodeAt(0))],{type:media.src.slice(5,media.src.indexOf(';'))})
+   const blob=source||await (await fetch(media.src)).blob()
    const imgFile=new File([blob],'generation.'+(mediaExtensions[blob.type]||'png'),{type:blob.type})
-   if(animate){
-    await transferImage(crypto.randomUUID(),imgFile)
-   }else{
+   if(animate)await transferImage(crypto.randomUUID(),imgFile)
+   else{
+    const id=card.dataset.historyId
+    const existing=[...attachments].find(([,entry])=>id&&entry.sourceId===id)
     if(box.open)box.close()
-    references(null,false,[imgFile])
+    if(existing){studioToast(existing[0]+' is already attached');editor.focus();return}
+    const before=attachments.size
+    references(null,false,[imgFile],{insert:false,sourceId:id})
+    if(attachments.size>before){
+     const tag=[...attachments].find(([,entry])=>id&&entry.sourceId===id)?.[0]||[...attachments.keys()].at(-1)
+     studioToast('Reference added · '+tag);editor.focus()
+    }
    }
-  }catch{btn.textContent='Retry'}
+  }catch{studioToast('Could not attach image. Download it and try again.')}
   finally{btn.disabled=false}
  }
- const actions=()=>{
-  const bar=node('div','photo-actions')
+ const saveLink=()=>{
   const save=download.cloneNode(true)
   save.textContent='Download';save.className='gallery-btn';save.title='Download original'
-  const copy=control('Copy prompt',async b=>{try{await navigator.clipboard.writeText(prompt);b.textContent='Copied'}catch{b.textContent='Copy unavailable'}})
-  bar.append(save,copy)
-  if(providerFor(medium)==='youart')bar.append(control('Reference',b=>produce(false,b)),control('Animate',b=>produce(true,b)))
-  return bar
+  return save
  }
+ const copyPrompt=async()=>{try{await navigator.clipboard.writeText(prompt);studioToast('Prompt copied')}catch{studioToast('Copy unavailable')}}
+ const makeLike=()=>{
+  const b=control(card.dataset.favorite==='true'?'♥':'♡',()=>{
+   const liked=card.dataset.favorite!=='true'
+   card.dataset.favorite=String(liked);persistPatch(card,r=>{r.favorite=liked})
+   for(const el of [...all('[data-image-favorite]',card),...all('[data-image-favorite]',box)]){
+    el.textContent=liked?'♥':'♡';el.setAttribute('aria-pressed',String(liked))
+   }
+  },'gallery-btn asset-favorite')
+  b.dataset.imageFavorite='true';b.ariaLabel='Favorite';b.title='Favorite';b.setAttribute('aria-pressed',String(card.dataset.favorite==='true'))
+  return b
+ }
+ const useRef=()=>control('Use as reference',b=>produce(false,b),'gallery-btn asset-reference-action')
+ const animate=()=>control('Animate',b=>produce(true,b))
+ const actions=node('div','photo-actions')
+ if(providerFor(medium)==='youart')actions.append(useRef(),animate())
+ actions.append(saveLink())
  download.remove()
- const bar=actions()
- const like=control(card.dataset.favorite==='true'?'♥':'♡',b=>{const liked=b.textContent==='♡';b.textContent=liked?'♥':'♡';b.setAttribute('aria-pressed',String(liked));card.dataset.favorite=String(liked);persistPatch(card,r=>{r.favorite=liked})})
- like.setAttribute('aria-pressed',String(card.dataset.favorite==='true'))
- like.ariaLabel='Favorite';like.classList.add('photo-like')
- card.append(bar,like)
+ const quick=node('div','asset-quick-actions')
+ quick.append(makeLike(),control('Copy prompt',copyPrompt),control('Open',()=>openPreview()))
+ card.append(actions,quick)
  remove.title='Remove result'
- media.tabIndex=0;media.setAttribute('role','button');media.ariaLabel='Preview image'
- media.onclick=()=>{
-  const photo=node('img');photo.src=media.src;photo.alt='Generated image'
-  dialog(caption.textContent,null,null,null,photo)
-  box.classList.add('gallery-preview')
-  box.append(actions())
+ function openPreview(){
+  clearDialog()
+  box.classList.add('preview-media','gallery-preview','asset-inspector')
+  box.setAttribute('aria-label','Image details')
+  const layout=node('div','asset-inspector-layout'),stage=node('div','asset-stage'),side=node('aside','asset-info')
+  const close=control('×',()=>box.close(),'asset-close')
+  close.ariaLabel='Close image details'
+  const photo=node('img');photo.src=media.src;photo.alt='Generated image';stage.append(photo)
+  const head=node('header','asset-info-head')
+  head.append(node('h2','','Image details'),close)
+  side.append(head,node('div','asset-model',caption.textContent))
+  const details=node('dl','asset-details')
+  function detail(key,value){if(value!=null&&value!=='')details.append(node('dt','',key),node('dd','',String(value)))}
+  detail('Created',record.createdAt?new Date(record.createdAt).toLocaleString():null)
+  detail('Dimensions',media.naturalWidth&&media.naturalHeight?media.naturalWidth+' × '+media.naturalHeight:null)
+  detail('Aspect ratio',record.ratio)
+  detail('File',source?.type?.split('/')[1]?.toUpperCase())
+  detail('Size',source?.size?(source.size/1048576).toFixed(2)+' MB':null)
+  if(record.result?.usd_cost!=null)detail('Charge',money(record.result.usd_cost))
+  side.append(details)
+  if(prompt){
+   const section=node('section','asset-prompt'),title=node('div','asset-prompt-head')
+   title.append(node('h3','','Prompt'),control('Copy',copyPrompt))
+   section.append(title,node('div','asset-prompt-text',prompt));side.append(section)
+  }
+  if(record.recipe?.references?.length){
+   const refs=node('div','asset-original-refs')
+   refs.append(node('h3','','Original references'))
+   for(const ref of record.recipe.references){
+    const thumb=node('div','asset-original-ref'),url=URL.createObjectURL(ref.file);thumb.dataset.previewUrl=url
+    const img=node('img');img.src=url;img.alt=ref.tag;img.title=ref.file.name
+    thumb.append(img,node('span','',ref.tag));refs.append(thumb)
+   }
+   side.append(refs)
+  }
+  const footer=node('footer','asset-inspector-actions')
+  if(providerFor(medium)==='youart')footer.append(useRef(),animate())
+  if(prompt)footer.append(control(record.recipe?'Reuse setup':'Reuse prompt',()=>{box.close();applyImageRecipe(record,prompt)}))
+  footer.append(saveLink(),makeLike())
+  side.append(footer);layout.append(stage,side);box.append(layout);box.showModal()
  }
+ media.tabIndex=0;media.setAttribute('role','button');media.ariaLabel='Preview image'
+ media.onclick=openPreview
  media.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();media.click()}}
 }
 // One-use local handoff. Never put image bytes or signed URLs into navigation.
@@ -1100,7 +1180,7 @@ async function transferImage(id,file){
   location.assign('/ai/video?model=seedance-2-6')
  }else if(data)references(null,false,[data])
 }
-function renderSavedResult(card,result,label,prompt){
+function renderSavedResult(card,result,label,prompt,record={}){
   const media=node(medium==='image'?'img':(audioPage&&result.blob?.type?.startsWith('video/')?'video':medium))
   if(videoPage||audioPage){media.controls=true;media.playsInline=true}
   else media.alt='Generated image'
@@ -1127,7 +1207,7 @@ function renderSavedResult(card,result,label,prompt){
   const fileKind=media.tagName.toLowerCase()==='video'?'video':medium
   tools.insertBefore(mediaDownload(media.src,'Download '+fileKind,1,result.blob,format),remove)
   appendOtherOutputs(card,result)
-  if(medium==='image')imageActions(card,media,tools,remove,prompt,result.blob)
+  if(medium==='image')imageActions(card,media,tools,remove,prompt,result.blob,record)
   media.onerror=()=>{
    media.remove()
    card.prepend(node('p','','Preview unavailable. Download the file to open it.'))
@@ -1219,6 +1299,7 @@ async function generateMedia(index=1,confirmed=false,resumeKey=null){
  const previous=pending&&p==='youart'?JSON.parse(pending):null
  const resultPrompt=previous?.prompt??prompt,resultRatio=previous?.ratio??ratio
  const card=canvasCard(resultPrompt,resultRatio)
+ const recipe=medium==='image'?{provider:p,model:previous?.model||model,settings:{...settings},references:plan.map(({tag,file,selectedRole})=>({tag,file,field:selectedRole||null}))}:null
  activeRuns.add(token)
  if(audioPage)busy=true
  refreshControls()
@@ -1251,11 +1332,11 @@ async function generateMedia(index=1,confirmed=false,resumeKey=null){
   }
   const id=(!audioPage&&storeName)||crypto.randomUUID()
   card.dataset.historyId=id
-  const record={id,kind:medium,createdAt:Date.now(),prompt:resultPrompt,ratio:resultRatio,label,result,favorite:false}
+  const record={id,kind:medium,createdAt:Date.now(),prompt:resultPrompt,ratio:resultRatio,label,result,favorite:false,...(recipe&&!pending?{recipe}:{})}
   let saved=false
   try{await historyPut(record);saved=true}catch{}
   if(saved&&storeName){tab.removeItem(storeName);forgetAccepted(storeName)}
-  renderSavedResult(card,result,label,resultPrompt)
+  renderSavedResult(card,result,label,resultPrompt,record)
   if(!saved)historyWarning(card)
   if(!result.blob&&result.original&&!videoPage)recoverRemoteResult(card,record)
   archiveOutputs(card,result)
@@ -1609,7 +1690,7 @@ function mentionMenu(anchor,replace=false){
  simpleChoices(anchor,[...list,add],v=>v===add?references(anchor,replace):insertMention(v,replace))
  choice.onpointerdown=e=>e.preventDefault()
 }
-function references(b,replace=false,localFiles=null){
+function references(b,replace=false,localFiles=null,opts={}){
  if(!composer||audioPage&&providerFor(medium)!=='youart')return dialog('Text to speech','Choose a voice under Advanced settings. Voice cloning is unavailable.')
  const input=node('input')
  input.type='file';input.multiple=true
@@ -1627,14 +1708,17 @@ function references(b,replace=false,localFiles=null){
    useModel('youart',omni)
   }
   const selected=detailFor(modelId())
+  let fileIndex=0
   for(const file of localFiles||input.files){
+   const wantedTag=opts.tags?.[fileIndex++]
    if(file.size>50*1024*1024||attachments.size>=(videoPage?70:audioPage?6:14))return dialog('Reference limit','Choose files within the model’s reference limits, each up to 50 MB.')
    const mimeType=file.type||({'png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg','webp':'image/webp','mp4':'video/mp4','mov':'video/quicktime','mp3':'audio/mpeg','wav':'audio/wav','m4a':'audio/mp4','aac':'audio/aac','flac':'audio/flac','ogg':'audio/ogg'})[file.name.split('.').pop().toLowerCase()]||'';const type=mimeType.split('/')[0]
    if(!['image','video','audio'].includes(type)){dialog('Unsupported file','Could not attach '+file.name+'. Choose an image, video or audio file.');continue}
    if(medium==='image'&&type!=='image'||(videoPage||audioPage)&&selected&&!referenceFields(selected,type).length){dialog('Reference type unsupported','Choose a model that supports '+type+' references.');continue}
    let n=1,tag
    do{tag='@'+type[0].toUpperCase()+type.slice(1)+n++}while(attachments.has(tag))
-   const entry={file,type,mimeType,field:null,url:null,duration:null,previewUrl:null};attachments.set(tag,entry)
+   if(wantedTag&&new RegExp('^@'+type[0].toUpperCase()+type.slice(1)+'[0-9]+$').test(wantedTag)&&!attachments.has(wantedTag))tag=wantedTag
+   const entry={file,type,mimeType,field:null,url:null,duration:null,previewUrl:null,sourceId:opts.sourceId||null};attachments.set(tag,entry)
    const preview=node('div','preview-file')
    if(type==='image'){
     const img=node('img');entry.previewUrl=URL.createObjectURL(file);img.src=entry.previewUrl;img.alt=file.name;img.title='View original image';img.onclick=e=>{e.stopPropagation();const original=node('img','reference-original');original.src=entry.previewUrl;original.alt=file.name;dialog(file.name,null,null,null,original)};preview.append(img)
@@ -1664,8 +1748,8 @@ function references(b,replace=false,localFiles=null){
      }
     }
     tray.hidden=!attachments.size;matchAudioDuration();renderReferenceControls();refreshPrice()}
-   const meta=node('div','ref-meta');meta.append(node('span','ref-filename',file.name),node('small','ref-state','Local original'));entry.preview=preview;entry.meta=meta;preview.append(meta,name,remove);tray.hidden=false;tray.append(preview)
-   if(replace||!new RegExp(tag+'\\b','i').test(canonicalTags(editor.value??editor.innerText)))insertMention(tag,replace)
+   const meta=node('div','ref-meta');meta.append(node('span','ref-filename',file.name),node('small','ref-state','Local original'));entry.preview=preview;entry.meta=meta;preview.append(meta,name,remove);tray.hidden=false;tray.insertBefore(preview,q('.ref-strip-tools',tray))
+   if(opts.insert!==false&&(replace||!new RegExp(tag+'\\b','i').test(canonicalTags(editor.value??editor.innerText))))insertMention(tag,replace)
    replace=false;renderReferenceControls();refreshPrice()
   }
  }
@@ -1674,6 +1758,15 @@ function references(b,replace=false,localFiles=null){
 }
 function setupMentions(){
  tray=node('div','ref-tray')
+ if(medium==='image'){
+  tray.classList.add('image-reference-strip')
+  const controls=node('div','ref-strip-tools'),add=node('button','ref-strip-add','+'),clear=node('button','ref-strip-clear','Clear')
+  add.type=clear.type='button';add.ariaLabel='Add reference image';clear.ariaLabel='Clear all reference images'
+  add.title='Add reference image';clear.title='Clear all reference images'
+  add.onclick=e=>{e.stopPropagation();references(add)}
+  clear.onclick=e=>{e.stopPropagation();for(const item of [...attachments.values()])item.preview?.querySelector('button[aria-label^="Remove "]')?.click();studioToast('References cleared')}
+  controls.append(add,clear);tray.append(controls)
+ }
  const area=videoPage&&q('[data-slot=composer-media-field]',composer)||q('[data-slot=composer-body]',composer)||composer
  tray.hidden=true
  if(videoPage&&area.matches('[data-slot=composer-media-field]'))area.after(tray);else area.prepend(tray)
