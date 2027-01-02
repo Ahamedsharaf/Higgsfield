@@ -32,7 +32,8 @@ watch(document)
 const box=node('dialog','preview-box')
 document.body.append(box)
 function clearDialog(){
- const url=q('a[download]',box)?.href
+ const url=box.classList.contains('gallery-preview')?null:q('a[download]',box)?.href
+ box.classList.remove('gallery-preview')
  if(url?.startsWith('blob:'))URL.revokeObjectURL(url)
  box.replaceChildren()
 }
@@ -110,12 +111,19 @@ function providerFor(type){
  return providers.find(p=>keyFor(p)&&modelFor(p,type))||(type==='audio'?'openai':'youart')
 }
 const modelFor=(p,type)=>tab.getItem(modelKey(p,type))||(p==='openai'&&type==='image'&&tab.openai_model)||rowsFor(p,type)[0]?.id||''
-const cleanModelName=(p,type,id,name)=>p==='youart'&&['video','audio'].includes(type)?(publishedModels.get(id)?.name||publishedRates.find(r=>r.model_id===id)?.name||presets[p][type]?.[id]||(name&&name!==id?name:id.replace(/(?:Video)?(?:Generate|Generation|PreviewGenerate)$/i,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/([a-zA-Z])(\d)/g,'$1 $2').replace(/[-_]/g,' '))):(name||presets[p][type]?.[id]||id)
+function imageName(id,name){
+ const names={SeedreamV55Generate:'Seedream 5.5',SeedreamV50LiteGenerate:'Seedream 5.0 Lite',SeedreamV45Generate:'Seedream 4.5',MuseImage2Generate:'Muse Image 2.0',GptImage26Generate:'GPT Image 2.6',...presets.youart.image}
+ if(name&&name!==id&&!/Generate$/.test(name)&&name.includes(' '))return name
+ if(Object.hasOwn(names,id))return names[id]
+ if(name&&name!==id&&!/Generate$/.test(name))return name
+ return id.replace(/(?:Generate|Generation)$/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/V(\d)(\d)\b/g,'$1.$2').replace(/([a-zA-Z])(\d)/g,'$1 $2').replace(/[-_]/g,' ').replace(/^Gpt /,'GPT ')
+}
+const cleanModelName=(p,type,id,name)=>p==='youart'&&type==='image'?imageName(id,name):p==='youart'&&['video','audio'].includes(type)?(publishedModels.get(id)?.name||publishedRates.find(r=>r.model_id===id)?.name||presets[p][type]?.[id]||(name&&name!==id?name:id.replace(/(?:Video)?(?:Generate|Generation|PreviewGenerate)$/i,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/([a-zA-Z])(\d)/g,'$1 $2').replace(/[-_]/g,' '))):(name||presets[p][type]?.[id]||id)
 const nameFor=(p,type,id)=>cleanModelName(p,type,id,rowsFor(p,type).find(m=>m.id===id)?.name)
 const publishedModels=new Map();let publishedRates=[]
 const publishedReady=fetch('/youart-video-catalog.json').then(r=>r.ok?r.json():null).then(d=>{if(!d)return;for(const m of d.models||[])publishedModels.set(m.id,m);publishedRates=d.rates||[];for(const [p,rows] of Object.entries(catalogs))if(rows)for(const row of rows)row.name=cleanModelName(p,row.type,row.id,row.name);if(composer)refreshControls()}).catch(()=>{})
 function clearPending(){
- for(const type of types)tab.removeItem('pending_youart_'+type)
+ for(const type of types)for(const k of Object.keys(tab))if(k==='pending_youart_'+type||k.startsWith('pending_youart_'+type+':'))tab.removeItem(k)
 }
 function categorize(list,p){
  const result=[],known=new Set()
@@ -169,7 +177,7 @@ async function fetchCatalog(p,key,endpoint){
  if(!rows.length)throw Error('The provider returned no model IDs.')
  return rows
 }
-let composer,modelButton,submitLabel,submitButton,editor,busy=false
+let composer,modelButton,submitLabel,submitButton,submitPrice,editor,busy=false
 function showApiSettings(wanted=providerFor(medium)){
  dialog('API settings')
  const form=node('form','api-settings')
@@ -317,7 +325,7 @@ function selectModel(initial=providerFor(medium)){
   results.replaceChildren()
   for(const b of tabs.children)b.setAttribute('aria-pressed',String(b.dataset.provider===p))
   const term=search.value.trim().toLowerCase()
-  const rows=[...rowsFor(p,medium)]
+  const rows=rowsFor(p,medium).map(r=>({...r,name:cleanModelName(p,medium,r.id,r.name)}))
   const active=modelFor(p,medium)
   if(active&&!rows.some(r=>r.id===active))rows.unshift({id:active,name:nameFor(p,medium,active)})
   const filtered=rows.filter(r=>(r.name+' '+r.id).toLowerCase().includes(term))
@@ -432,11 +440,23 @@ function loadDetail(){
  studio('youart',key,{action:'models',model:id}).then(({detail})=>{
   if(keyFor('youart')!==key)return
   modelDetails.set(id,decodeDetail(detail))
+  if(medium==='image'&&modelId()===id){
+   const data=detail.model&&typeof detail.model==='object'?detail.model:detail
+   const row=rowsFor('youart','image').find(r=>r.id===id)
+   const title=data.display_name||data.title||data.name
+   if(row&&typeof title==='string'&&title!==id)row.name=title.slice(0,100)
+   const label=all('span',modelButton).find(n=>!n.children.length&&text(n)&&text(n)!=='Model')
+   if(label)label.textContent=modelButton.title=imageName(id,row?.name)
+  }
   if(modelId()===id){syncSettings();renderVideoConfig(true);if(videoPage)matchAudioDuration();refreshPrice()}
  }).catch(()=>{refreshPrice()})
 }
 function settingValues(label){
  const p=providerFor(medium),id=modelId(),opts=p==='youart'?detailFor(id)?.options:null
+ if(medium==='image'&&opts){
+  const vals=opts[({Format:'output_format',Background:'background',Thinking:'thinking_level'})[label]]
+  if(vals?.length)return vals.map(v=>label==='Format'?v.toUpperCase():v[0].toUpperCase()+v.slice(1))
+ }
  if(label==='Voice')return /^tts-1/.test(id)?['alloy','echo','fable','onyx','nova','shimmer']:['alloy','ash','ballad','coral','echo','fable','nova','onyx','sage','shimmer','verse','marin','cedar']
  if(label==='Speed')return ['0.5','0.75','1','1.25','1.5','2']
  if(label==='Aspect ratio'||label==='Ratio'){
@@ -489,6 +509,7 @@ function showParameters(){
  dialog('Generation settings')
  const form=node('form','api-settings')
  for(const [label,value] of Object.entries(settings)){
+  if(medium==='image'&&q('button[aria-label="'+label+'"]',composer)?.classList.contains('schema-hidden'))continue
   const wrap=node('label'),select=node('select')
   select.name=label
   for(const v of settingValues(label))select.add(choose(v,v))
@@ -519,12 +540,12 @@ function refreshControls(){
  }
  modelButton.title=nameFor(p,medium,m)
  syncSettings();loadDetail();renderVideoConfig();refreshPrice()
- const resume=pendingKey(p)&&tab.getItem(pendingKey(p))
+ const resume=audioPage&&pendingKey(p)&&tab.getItem(pendingKey(p))
  const action=busy?'Working…':resume?'Resume':'Generate'
  if(submitLabel)submitLabel.textContent=action
  else submitButton.setAttribute('aria-label',busy||resume?action:'Send message')
- submitButton.disabled=busy
- submitButton.title=action+' · '+providerNames[p]+' sets actual usage charges'
+ submitButton.disabled=busy||(!audioPage&&activeRuns.size+batchSize()>4)
+ submitButton.title=action+' · '+providerNames[p]+' sets actual usage charges'+(!audioPage&&attachments.size?' · Sends attached originals':'')
 }
 function mountEditor(){
  if(!videoPage&&!audioPage&&path!=='/ai/image')return
@@ -556,9 +577,11 @@ function mountEditor(){
  if(!modelButton||!submitButton)return
  composer=form
  submitLabel=all('span',submitButton).find(n=>text(n)==='Generate')
- if(videoPage){
-  // Captured marketing credit count is not a provider charge. Keep only the action.
-  submitLabel=node('span','','Generate');submitButton.replaceChildren(submitLabel)
+ if(!audioPage&&(submitLabel||!root.dataset.mobileView)){
+  submitLabel=node('span','','Generate')
+  submitPrice=node('small','submit-usd')
+  submitButton.replaceChildren(submitLabel,submitPrice)
+  submitButton.classList.add('priced-generate')
  }
  if(!editor.ariaLabel)editor.setAttribute('aria-label','Prompt')
  if(!modelButton.ariaLabel)modelButton.setAttribute('aria-label','Model')
@@ -610,11 +633,9 @@ function pollDelay(ms){
   window.addEventListener('online',finish)
  })
 }
-async function runYouArt(key,params){
- const storeName=pendingName()
+async function runYouArt(key,params,storeName=pendingName(),progress=currentProgress){
  const pending=JSON.parse(tab.getItem(storeName)||'null')||{...params,idempotencyKey:crypto.randomUUID(),started:Date.now()}
  pending.started||=Date.now()
- const progress=currentProgress
  let job
  if(!pending.id){
   if(Date.now()-pending.started>=86400000)throw new Error('The retry window has expired. Check your YouArt history before starting again.')
@@ -697,6 +718,11 @@ function generationOptions(provider,model){
   if(schema.output_format)fields.output_format=settings.Format?.toLowerCase()
   if(schema.quality&&['Low','Medium','High'].includes(settings.Quality))fields.quality=settings.Quality.toLowerCase()
   if(schema.thinking_level)fields.thinking_level=settings.Thinking?.toLowerCase()
+  if(schema.background)fields.background=settings.Background?.toLowerCase()
+  if(medium==='image'&&/SeedreamV55Generate/i.test(model)){
+   fields.aspect_ratio=settings['Aspect ratio']
+   fields.resolution=settings.Quality
+  }
   if(schema.sound)fields.sound=settings.Audio==='On'
   if(schema.generate_audio)fields.generate_audio=settings.Audio==='On'
   params.fields=fields
@@ -712,8 +738,7 @@ function generationOptions(provider,model){
  if(q('[data-extend=true]',composer))unsupported.push('Extend Video')
  return {params,unsupported}
 }
-async function compatibleVideo(p,key,model,prompt,ratio,duration){
- const name='pending_video_'+p
+async function compatibleVideo(p,key,model,prompt,ratio,duration,name,currentProgress){
  let id=tab.getItem(name)
  if(!id){
   const job=await studio(p,key,{action:'video',model,prompt,size:ratio==='9:16'?'720x1280':'1280x720',duration})
@@ -743,6 +768,12 @@ function pendingKey(p){
  return p==='youart'?pendingName():videoPage?'pending_video_'+p:null
 }
 let canvas,currentProgress
+const activeRuns=new Set()
+function batchSize(){
+ if(audioPage)return 1
+ const el=q('[data-slot=stepper-value]',composer)||q('[aria-label="More generations"],[aria-label="Increase batch size"],[aria-label=Increment]',composer)?.previousElementSibling
+ return Math.min(4,Math.max(1,parseInt(text(el))||1))
+}
 const mediaExtensions={'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','audio/mpeg':'mp3','audio/mp3':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg','audio/mp4':'m4a','audio/aac':'aac','audio/flac':'flac','audio/webm':'webm','image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/avif':'avif'}
 function downloadName(mime,fallback='bin',index=1){
  const actual=mime?.split(';')[0].toLowerCase()||''
@@ -893,6 +924,73 @@ function showVideoResult(card,result,label){
  }
  preview()
 }
+function imageActions(card,media,tools,remove,prompt,source){
+ card.classList.add('photo-result')
+ const caption=q('span',tools),download=q('a[download]',tools)
+ const control=(name,fn)=>{
+  const b=node('button','gallery-btn',name)
+  b.type='button';b.onclick=e=>{e.stopPropagation();fn(b)}
+  return b
+ }
+ const produce=async (animate,btn)=>{
+  btn.disabled=true
+  try{
+   const blob=source||new Blob([Uint8Array.from(atob(media.src.split(',')[1]),c=>c.charCodeAt(0))],{type:media.src.slice(5,media.src.indexOf(';'))})
+   const imgFile=new File([blob],'generation.'+(mediaExtensions[blob.type]||'png'),{type:blob.type})
+   if(animate){
+    await transferImage(crypto.randomUUID(),imgFile)
+   }else{
+    if(box.open)box.close()
+    references(null,false,[imgFile])
+   }
+  }catch{btn.textContent='Retry'}
+  finally{btn.disabled=false}
+ }
+ const actions=()=>{
+  const bar=node('div','photo-actions')
+  const save=download.cloneNode(true)
+  save.textContent='Download';save.className='gallery-btn';save.title='Download original'
+  const copy=control('Copy prompt',async b=>{try{await navigator.clipboard.writeText(prompt);b.textContent='Copied'}catch{b.textContent='Copy unavailable'}})
+  bar.append(save,copy)
+  if(providerFor(medium)==='youart')bar.append(control('Reference',b=>produce(false,b)),control('Animate',b=>produce(true,b)))
+  return bar
+ }
+ download.remove()
+ const bar=actions()
+ const like=control('♡',b=>{const liked=b.textContent==='♡';b.textContent=liked?'♥':'♡';b.setAttribute('aria-pressed',String(liked))})
+ like.ariaLabel='Favorite';like.classList.add('photo-like')
+ card.append(bar,like)
+ remove.title='Remove result'
+ media.tabIndex=0;media.setAttribute('role','button');media.ariaLabel='Preview image'
+ media.onclick=()=>{
+  const photo=node('img');photo.src=media.src;photo.alt='Generated image'
+  dialog(caption.textContent,null,null,null,photo)
+  box.classList.add('gallery-preview')
+  box.append(actions())
+ }
+ media.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();media.click()}}
+}
+// One-use local handoff. Never put image bytes or signed URLs into navigation.
+async function transferImage(id,file){
+ const db=await new Promise((resolve,reject)=>{
+  const req=indexedDB.open('studio-image-handoff',1)
+  req.onupgradeneeded=()=>req.result.createObjectStore('images')
+  req.onerror=()=>reject(req.error);req.onsuccess=()=>resolve(req.result)
+ })
+ let data
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction('images','readwrite'),store=tx.objectStore('images')
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)
+   if(file){store.clear();store.put(file,id)}
+   else{const read=store.get(id);read.onsuccess=()=>{data=read.result};store.delete(id)}
+  })
+ }finally{db.close()}
+ if(file){
+  tab.setItem('animate-image',id)
+  location.assign('/ai/video?model=seedance-2-6')
+ }else if(data)references(null,false,[data])
+}
 function canvasCard(prompt,ratio){
  if(!canvas){
   canvas=node('section','studio-canvas '+medium+'-canvas')
@@ -918,12 +1016,15 @@ function canvasCard(prompt,ratio){
  canvas.prepend(card);canvas.scrollTop=0
  return card
 }
-async function generateMedia(index=1,confirmed=false){
- if(busy)return
+async function generateMedia(index=1,confirmed=false,resumeKey=null){
+ if(busy||!audioPage&&activeRuns.size>=4)return
  closeChoices()
  const p=providerFor(medium),key=keyFor(p),model=modelFor(p,medium),prompt=(editor.value??editor.innerText).trim()
  if(!key||!model)return showApiSettings()
- const storeName=pendingKey(p),pending=storeName&&tab.getItem(storeName)
+ const base=pendingKey(p)
+ const storeName=resumeKey||(audioPage?base:base?base+':'+crypto.randomUUID():null)
+ const pending=storeName&&tab.getItem(storeName)
+ if(resumeKey&&(!pending||!base||resumeKey!==base&&!resumeKey.startsWith(base+':')||activeRuns.has(resumeKey)))return
  if(!prompt&&!pending&&!((videoPage||audioPage)&&p==='youart'&&detailFor(model)?.specs.prompt?.required===false)){editor.focus();return}
  const limit=videoPage?100000:audioPage&&p==='youart'?(detailFor(model)?.specs.prompt?.max_length||100000):audioPage?4000:IMAGE_PROMPT_LIMIT
  if(!pending&&prompt.length>limit)return dialog('Prompt too long','Use up to '+limit+' characters.')
@@ -931,7 +1032,8 @@ async function generateMedia(index=1,confirmed=false){
  const ratio=actual?.aspect_ratio||(!actual?settings.Ratio||settings['Aspect ratio']:undefined),duration=actual?.duration||(!actual?settings.Duration?.slice(0,-1):undefined)
  if(!pending&&(videoPage||audioPage)&&p==='youart'&&!detailFor(model))return dialog('Model settings unavailable','Refresh the API model catalog before generating. No request has been sent.')
  let params={},unsupported=[];try{if(!pending)({params,unsupported}=generationOptions(p,model))}catch(e){return dialog('Check model settings',e.message)}
- const count=parseInt(text(q('[data-slot=stepper-value]',composer)||q('[aria-label="More generations"],[aria-label="Increase batch size"]',composer)?.previousElementSibling))||1
+ const count=pending?1:batchSize()
+ if(!audioPage&&activeRuns.size+count>4)return dialog('Four jobs at a time','Wait for a result or reduce the batch size.')
  let plan=[]
  if(!pending&&(!audioPage||p==='youart')){
   try{plan=referencePlan(model,prompt);validateVideoInputs(model,actual,plan)}catch(e){return dialog('Check references',e.message)}
@@ -960,21 +1062,22 @@ async function generateMedia(index=1,confirmed=false){
   }
   if(sentPrompt.length>Math.min(medium==='image'?100000:limit,detailFor(model)?.specs.prompt?.max_length||100000))return dialog('Prompt too long','Shorten the prompt to leave space for reference instructions.')
  }
- if(!confirmed&&!pending&&(((videoPage||audioPage)&&p!=='youart')||unsupported.length||(!videoPage&&!audioPage&&plan.length))){
-  const lines=[]
-  if(videoPage)lines.push('Estimated cost: '+priceText()+' per generation. Your provider determines the final charge.')
-  if(plan.length)lines.push('Upload '+plan.map(x=>x.tag).join(', ')+' to YouArt for this generation?')
-  if(unsupported.length)lines.push('These controls are preview only for this model. '+unsupported.join(', ')+'.')
-  dialog('Check generation settings',lines.join(' '))
-  const proceed=node('button','job-action',plan.length?'Upload and generate':'Generate now')
+ if(audioPage&&!confirmed&&!pending&&(p!=='youart'||unsupported.length)){
+  dialog('Check generation settings',unsupported.length?'Preview only · '+unsupported.join(', '):'Your provider determines the final charge.')
+  const proceed=node('button','job-action','Generate now')
   proceed.onclick=()=>generateMedia(index,true);box.append(proceed);return
  }
  const pixels=p==='custom'?parseInt(settings.Quality)*1024||1024:1024
  const size=ratio==='3:2'?pixels*1.5+'x'+pixels:ratio==='2:3'?pixels+'x'+pixels*1.5:pixels+'x'+pixels
- busy=true;refreshControls()
  if(box.open)box.close()
+ return Promise.all(Array.from({length:count},(_,i)=>launch(i&&base?base+':'+crypto.randomUUID():storeName,{...params})))
+ async function launch(storeName,params){
+ const token=storeName||crypto.randomUUID()
  const card=canvasCard(prompt,ratio)
- currentProgress=node('span','job-progress','Generating')
+ activeRuns.add(token)
+ if(audioPage)busy=true
+ refreshControls()
+ const currentProgress=node('span','job-progress','Generating')
  currentProgress.setAttribute('role','status')
  card.append(currentProgress)
  try{
@@ -986,12 +1089,12 @@ async function generateMedia(index=1,confirmed=false){
     currentProgress.textContent='Uploading original references…'
     params.inputs=await uploadInputs(key,plan)
     if(!currentProgress?.isConnected)return
-    if(keyFor(p)!==key||providerFor(medium)!==p||modelFor(p,medium)!==model||videoPage&&(audioMaster(model)!==master||JSON.stringify(collectVideoFields(model,detailFor(model)))!==JSON.stringify(actual))||plan.length!==attachments.size||plan.some(x=>attachments.get(x.tag)!==x.entry||x.entry.field!==x.selectedRole))throw Error('References or model changed while uploading. Review them and generate again. No job was submitted.')
+    if(keyFor(p)!==key)throw Error('The API connection changed. No job was submitted.')
    }
    currentProgress.textContent=pending?'Checking previous job…':'Submitting…'
-   result=await runYouArt(key,{model,prompt:sentPrompt,ratio,duration,...params,...(master?{masterUrl:params.inputs[plan.find(x=>x.entry===master).field][0]}:{})})
+   result=await runYouArt(key,{model,prompt:sentPrompt,ratio,duration,...params,...(master?{masterUrl:params.inputs[plan.find(x=>x.entry===master).field][0]}:{})},storeName,currentProgress)
    if(result&&master)result.masterFile=master.file
-  }else if(videoPage)result=await compatibleVideo(p,key,model,prompt,ratio,duration)
+  }else if(videoPage)result=await compatibleVideo(p,key,model,prompt,ratio,duration,storeName,currentProgress)
   else if(p==='openai')result=await providerCall('generate',key,{model,prompt,size,...params})
   else result=await studio(p,key,{action:'image',model,prompt,size})
   if(!result)return
@@ -1000,10 +1103,6 @@ async function generateMedia(index=1,confirmed=false){
   else media.alt='Generated image'
   if(videoPage&&result.original&&!result.blob){
    showVideoResult(card,result,nameFor(p,medium,result.model||model)+(result.usd_cost!=null?' · Charged '+money(result.usd_cost):''))
-   if(index<count&&!pending){
-    const next=node('button','job-action','Generate next ('+(index+1)+' of '+count+')')
-    next.type='button';next.onclick=()=>generateMedia(index+1,false);card.append(next)
-   }
    return
   }
   if(result.original&&!result.blob){
@@ -1025,10 +1124,7 @@ async function generateMedia(index=1,confirmed=false){
   const label=media.tagName.toLowerCase()==='video'?'video':medium
   tools.insertBefore(mediaDownload(media.src,'Download '+label,1,result.blob,format),remove)
   appendOtherOutputs(card,result)
-  if(index<count&&!pending){
-   const next=node('button','job-action','Generate next ('+(index+1)+' of '+count+')')
-   next.type='button';next.onclick=()=>generateMedia(index+1,false);card.append(next)
-  }
+  if(medium==='image')imageActions(card,media,tools,remove,prompt,result.blob)
   media.onerror=()=>{
    media.remove()
    card.prepend(node('p','','Preview unavailable. Download the file to open it.'))
@@ -1039,12 +1135,13 @@ async function generateMedia(index=1,confirmed=false){
    const saved=tab.getItem(storeName)
    const resume=node('button','job-action','Resume'),remove=node('button','job-action','Forget pending job')
    resume.type=remove.type='button'
-   resume.onclick=()=>{if(busy||providerFor(medium)!==p||tab.getItem(storeName)!==saved)return;card.remove();generateMedia()}
+   resume.onclick=()=>{if(busy||activeRuns.size>=4||providerFor(medium)!==p||tab.getItem(storeName)!==saved)return;card.remove();generateMedia(1,true,storeName)}
    remove.onclick=()=>{if(busy)return;if(tab.getItem(storeName)===saved)tab.removeItem(storeName);refreshControls();card.remove()}
    card.append(resume)
    card.append(node('small','','Forgetting a job does not cancel it at the provider. '),remove)
   }
- }finally{card.classList.remove('loading');currentProgress=null;busy=false;refreshControls()}
+ }finally{card.classList.remove('loading');activeRuns.delete(token);if(audioPage)busy=false;refreshControls()}
+ }
 }
 for(const button of all('button')) if(text(button)==='Get started'){
  button.textContent='API key';button.setAttribute('aria-label','API key settings');button.onclick=e=>{e.preventDefault();e.stopPropagation();showApiSettings()}
@@ -1271,7 +1368,7 @@ all('[contenteditable=true]').forEach(editor=>{
  const hint=q('[data-prompt-placeholder]',editor.parentElement)
  editor.addEventListener('input',()=>{
   hint?.classList.toggle('rep-hidden',!!text(editor))
-  if(!busy)for(const b of all('main button[disabled]'))if(/^Generate/.test(text(b)))b.disabled=false
+  if(!busy&&(!composer||activeRuns.size+batchSize()<=4))for(const b of all('main button[disabled]'))if(/^Generate/.test(text(b)))b.disabled=false
  })
  editor.onpaste=e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))}
 })
@@ -1381,7 +1478,7 @@ function mentionMenu(anchor,replace=false){
  simpleChoices(anchor,[...list,add],v=>v===add?references(anchor,replace):insertMention(v,replace))
  choice.onpointerdown=e=>e.preventDefault()
 }
-function references(b,replace=false){
+function references(b,replace=false,localFiles=null){
  if(!composer||audioPage&&providerFor(medium)!=='youart')return dialog('Text to speech','Choose a voice under Advanced settings. Voice cloning is unavailable.')
  const input=node('input')
  input.type='file';input.multiple=true
@@ -1390,7 +1487,7 @@ function references(b,replace=false){
  const supported=medium==='image'?['image']:['image','video','audio'].filter(t=>referenceFields(detail,t).length||omni)
  input.accept=supported.length?supported.map(t=>mime[t]).join(','):'image/png,image/jpeg,image/webp,video/mp4,video/quicktime,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/aac,audio/flac,audio/ogg'
  input.onchange=()=>{
-  if(omni&&modelId()&&omni===omniFor(modelId())&&[...input.files].some(f=>/^(audio|video)\//.test(f.type)||/\.(mp3|wav|m4a|ogg|flac|aac|mov|mp4)$/i.test(f.name))){
+  if(omni&&modelId()&&omni===omniFor(modelId())&&[...(localFiles||input.files)].some(f=>/^(audio|video)\//.test(f.type)||/\.(mp3|wav|m4a|ogg|flac|aac|mov|mp4)$/i.test(f.name))){
    const old=collectVideoFields(modelId(),detailFor(modelId()),true)
    const next=detailFor(omni)
    if(!next)return dialog('References unavailable','Refresh the model list before adding audio.')
@@ -1399,7 +1496,7 @@ function references(b,replace=false){
    useModel('youart',omni)
   }
   const selected=detailFor(modelId())
-  for(const file of input.files){
+  for(const file of localFiles||input.files){
    if(file.size>50*1024*1024||attachments.size>=(videoPage?70:audioPage?6:14))return dialog('Reference limit','Choose files within the model’s reference limits, each up to 50 MB.')
    const mimeType=file.type||({'png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg','webp':'image/webp','mp4':'video/mp4','mov':'video/quicktime','mp3':'audio/mpeg','wav':'audio/wav','m4a':'audio/mp4','aac':'audio/aac','flac':'audio/flac','ogg':'audio/ogg'})[file.name.split('.').pop().toLowerCase()]||'';const type=mimeType.split('/')[0]
    if(!['image','video','audio'].includes(type)){dialog('Unsupported file','Could not attach '+file.name+'. Choose an image, video or audio file.');continue}
@@ -1441,7 +1538,8 @@ function references(b,replace=false){
    replace=false;renderReferenceControls();refreshPrice()
   }
  }
- input.click()
+ if(localFiles)input.onchange()
+ else input.click()
 }
 function setupMentions(){
  tray=node('div','ref-tray')
@@ -1464,7 +1562,7 @@ function referenceFields(detail,type){
 const frameFields=new Set(['first_frame','start_frame','end_frame'])
 function fieldLimit(id,field,type,detail){
  const spec=detail?.inputSpecs?.find(x=>x.name===field)
- return spec?.maxItems||spec?.max_items||spec?.max_count||(id==='SeedAudio10Generate'?(type==='image'?1:3):id==='SeedAudio15StudioGenerate'?(type==='audio'?6:1):/SeedanceFlash(?:25|26)Omni/i.test(id)?(type==='image'?10:5):/SeedancePro(?:25|26)Omni/i.test(id)?(type==='image'?30:10):/HappyWanOmni/i.test(id)?(type==='image'?50:10):frameFields.has(field)?1:field==='keyframe'?10:/muse/i.test(id)?(type==='image'?20:5):/klingv40reference/i.test(id)?(type==='image'?10:type==='video'?5:3):null)
+ return spec?.maxItems||spec?.max_items||spec?.max_count||(id==='SeedreamV55Generate'?10:null)||(id==='SeedAudio10Generate'?(type==='image'?1:3):id==='SeedAudio15StudioGenerate'?(type==='audio'?6:1):/SeedanceFlash(?:25|26)Omni/i.test(id)?(type==='image'?10:5):/SeedancePro(?:25|26)Omni/i.test(id)?(type==='image'?30:10):/HappyWanOmni/i.test(id)?(type==='image'?50:10):frameFields.has(field)?1:field==='keyframe'?10:/muse/i.test(id)?(type==='image'?20:5):/klingv40reference/i.test(id)?(type==='image'?10:type==='video'?5:3):null)
 }
 function canonicalTags(prompt){
  return prompt.replace(/@(image|video|audio)\s*(\d+)\b/gi,(_,t,n)=>'@'+t[0].toUpperCase()+t.slice(1).toLowerCase()+n)
@@ -1485,7 +1583,7 @@ function referencePlan(id,prompt){
   const direct=available.find(f=>!frameFields.has(f)&&!/^keyframe/.test(f))
   let field=item.field&&available.includes(item.field)?item.field:null
   if(!field)field=direct||available.find(f=>frameFields.has(f)&&!used[f])||available.find(f=>/^keyframe/.test(f))
-  if(!field&&!detail?.fields?.length&&!videoPage&&(audioPage||nanoModel(id)||gptModel(id)))field=item.type
+  if(!field&&!detail?.fields?.length&&!videoPage&&(audioPage||nanoModel(id)||gptModel(id)||id==='SeedreamV55Generate'))field=item.type
   if(!field)throw Error('This model does not accept '+tag+' with these inputs. Choose a reference-capable model or remove the extra file.')
   used[field]=(used[field]||0)+1
   const limit=fieldLimit(id,field,item.type,detail)
@@ -1633,6 +1731,7 @@ function step(b,up){
  const [minus,plus]=all('button',group)
  if(minus)minus.disabled=count===1
  if(plus)plus.disabled=count===4
+ if(composer&&!audioPage)refreshControls()
 }
 function preview(b,title){
  let block=b,media
@@ -1983,7 +2082,40 @@ function renderVideoConfig(force=false){
  renderReferenceControls()
 }
 let videoPrice
+function imagePrice(id,detail,count){
+ const ql=settings.Quality.toLowerCase()
+ const rates={SeedreamV55Generate:{'1k':.02,'1.5k':.02,'2k':.035},NanoBanana3Generate:{'1k':.034,'2k':.051,'4k':.11,'8k':.32},NanoBanana21Generate:{'1k':.033,'2k':.05,'4k':.11}}
+ const rows=[detail?.pricing,rowsFor('youart','image').find(x=>x.id===id)?.pricing].find(r=>Array.isArray(r)&&r.length)
+ const options=[ql,settings['Aspect ratio'],settings.Format?.toLowerCase(),attachments.size?'edit':'create']
+ const matches=rows?.filter(r=>String(r.option||'').toLowerCase().split(/\s*·\s*/).every(t=>!t||options.includes(t))&&/image|generation|run|^$/i.test(r.unit||''))
+ const values=new Set(matches?.map(r=>r.usd??r.api_usd).filter(x=>x!=null&&x!==''&&Number.isFinite(+x)).map(Number))
+ const rate=values.size===1?[...values][0]:rates[id]?.[ql]
+ if(rate==null)return 'Price varies'
+ return (attachments.size&&id==='SeedreamV55Generate'?'From ':'≈ ')+money(rate*count)
+}
 function refreshPrice(){
+ if(composer&&!audioPage){
+  const p=providerFor(medium),id=modelId(),detail=detailFor(id),count=batchSize()
+  if(medium==='image'){
+   for(const [label,key] of Object.entries({Thinking:'thinking_level',Background:'background',Format:'output_format'})){
+    const control=q('button[aria-label="'+label+'"]',composer)
+    if(control)control.classList.toggle('schema-hidden',p==='youart'&&!detail?.specs[key]&&!(label==='Format'&&gptModel(id)))
+   }
+  }
+  let shown='Price varies'
+  if(p==='youart'&&videoPage){
+   const quote=priceText(),m=quote.match(/^\$([\d,.]+) estimated/)
+   if(m)shown='≈ '+money(Number(m[1].replaceAll(',',''))*count)
+   else if(quote.startsWith('$'))shown=quote.split(' · ')[0]
+  }else if(p==='youart')shown=imagePrice(id,detail,count)
+  if(submitPrice)submitPrice.textContent=shown+(count>1?' for '+count:'')
+  if(!submitPrice&&root.dataset.mobileView){
+   let badge=q('.mobile-usd',composer)
+   if(!badge){badge=node('small','mobile-usd');submitButton.before(badge)}
+   badge.textContent=shown
+  }
+  submitButton.setAttribute('aria-description',shown+' for '+count+' · Generate sends the attached originals to '+providerNames[p])
+ }
  if(!videoPrice)return
  videoPrice.textContent='Cost: '+priceText()+(audioPage?' / generation':' / video')
  videoPrice.title='Estimate from current API model details or published YouArt rates. Generate submits a paid job; final settled cost is reported by YouArt.'
@@ -2059,5 +2191,25 @@ function applyModelQuery(){
 }
 applyModelQuery()
 mountEditor()
-if(videoPage||audioPage){try{const p=JSON.parse(tab.getItem(pendingName())||'null');if(p?.id&&keyFor('youart')&&providerFor(medium)==='youart')setTimeout(()=>{if(!busy)generateMedia(1,true)},500)}catch{}}
+if(composer&&providerFor(medium)==='youart'&&keyFor('youart')){
+ const base=pendingName()
+ for(const k of Object.keys(tab).filter(k=>k===base||k.startsWith(base+':'))){
+  let saved
+  try{saved=JSON.parse(tab.getItem(k))}catch{continue}
+  if(!saved)continue
+  if(saved.id&&activeRuns.size<4){generateMedia(1,true,k);continue}
+  const card=canvasCard(saved.prompt||'Pending generation'),retry=node('button','job-action','Resume'),forget=node('button','job-action','Forget')
+  retry.type=forget.type='button'
+  retry.onclick=()=>{if(activeRuns.size<4&&providerFor(medium)==='youart'){card.remove();generateMedia(1,true,k)}}
+  forget.onclick=()=>{tab.removeItem(k);card.remove()}
+  card.replaceChildren(node('p','','Unfinished request · '+saved.model),retry,forget);card.classList.remove('loading')
+ }
+}
 if(videoPage||audioPage)publishedReady.then(()=>{const params=new URLSearchParams(location.search||route.split('?')[1]);const id=params.get('model')||params.get('audioModel');const aliases={seed_audio:'SeedAudio10Generate',seed_audio_1_5:'SeedAudio15StudioGenerate',muse_video_2_0:'MuseVideo2Generate','seedance_2_5':'SeedancePro25OmniReferenceGenerate','seedance-2-5':'SeedancePro25OmniReferenceGenerate','seedance-2-6':'SeedancePro26OmniReferenceGenerate','kling_4_5_preview':'KlingV45PreviewVideoGenerate','happy-wan':'HappyWanVideoGenerate','happy_wan':'HappyWanVideoGenerate'};if(id&&publishedModels.has(aliases[id]))useModel('youart',aliases[id]);else if(id){const guesses={'seedance-2-6':'Seedance 2.6','kling_4_5_preview':'Kling 4.5','flux_3_1_video':'FLUX 3.1 Video'};const name=guesses[id];if(name){const found=[...publishedModels.values()].find(m=>m.name===name||m.name===name+' Pro');if(found)useModel('youart',found.id)}}})
+
+if(videoPage&&composer&&tab.getItem('animate-image'))publishedReady.then(async()=>{
+ const id=tab.getItem('animate-image')
+ if(!id)return
+ tab.removeItem('animate-image')
+ try{await transferImage(id)}catch{dialog('Image unavailable','Download the image and attach it as a reference.')}
+})

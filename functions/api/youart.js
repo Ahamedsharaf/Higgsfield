@@ -80,7 +80,7 @@ export async function onRequestPost({request}) {
       }
     }
     // Only permit known scalar parameters from the selected model's schema.
-    const allowed=['aspect_ratio','duration','resolution','sound','generate_audio','quality','output_format','thinking_level','input_fidelity']
+    const allowed=['aspect_ratio','duration','resolution','sound','generate_audio','quality','output_format','thinking_level','input_fidelity','background']
     for(const key of data.schemaVideo===true?[]:allowed){
       const val=data.fields?.[key]
       if(typeof val==='boolean'||typeof val==='string'&&/^[a-zA-Z0-9_.:-]{1,32}$/.test(val))params[key]=val
@@ -98,6 +98,10 @@ export async function onRequestPost({request}) {
     }
     if(/^(MuseVideo2Generate|muse-video-2)$/i.test(data.model)){
       if(inputs.first_frame?.length&&(inputs.image?.length||inputs.audio?.length))return reply({error:'Use first frame or references separately.'},400)
+    }
+    if(data.model==='SeedreamV55Generate'){
+      params.mode=inputs.image?.length?'edit':'create'
+      if(inputs.image?.length>10)return reply({error:'Seedream 5.5 accepts up to ten reference images.'},400)
     }
     if(data.masterUrl){
       const tracks=['audio','audios','reference_audio','reference_audios'].flatMap(k=>inputs[k]||[])
@@ -128,6 +132,6 @@ export async function onRequestPost({request}) {
     if(!id||!idPattern.test(id))throw Error()
     const urls=mediaUrls(job.outputs)
     const video=urls.find(url=>/\.(mp4|mov|webm|m4v)(?:[?#]|$)/i.test(url))
-    return reply({id,status:job.status||'queued',url:video||urls[0],urls,estimated_cost_usd:typeof job.estimated_cost_usd==='number'?job.estimated_cost_usd:null,usd_cost:typeof job.usd_cost==='number'?job.usd_cost:null,error:typeof job.error?.message==='string'?job.error.message.replace(/https?:\/\/\S+|ya_[a-zA-Z0-9_.-]+/g,'[redacted]').slice(0,300):undefined})
+    return reply({id,status:job.status||'queued',url:video||urls[0],urls,estimated_cost_usd:typeof job.estimated_cost_usd==='number'?job.estimated_cost_usd:null,usd_cost:typeof job.usd_cost==='number'?job.usd_cost:typeof job.usd_cost==='string'&&/^[0-9]+(?:\.[0-9]+)?$/.test(job.usd_cost)?Number(job.usd_cost):null,error:typeof job.error?.message==='string'?job.error.message.replace(/https?:\/\/\S+|ya_[a-zA-Z0-9_.-]+/g,'[redacted]').slice(0,300):undefined})
   }catch{return reply({error:'YouArt did not return a usable response. Check your job before retrying.'},502)}
 }
